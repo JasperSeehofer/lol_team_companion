@@ -330,6 +330,27 @@ pub fn auto_placed_line(n: usize) -> String {
     }
 }
 
+/// The bell's label: what its count is made of, so a count from placement
+/// notices never reads as join requests (M160 R1d).
+pub fn bell_label(requests: usize, placed: usize) -> String {
+    let req = match requests {
+        0 => None,
+        1 => Some("1 join request".to_string()),
+        n => Some(format!("{n} join requests")),
+    };
+    let pl = match placed {
+        0 => None,
+        1 => Some("1 new member placed".to_string()),
+        n => Some(format!("{n} new members placed")),
+    };
+    match (req, pl) {
+        (Some(r), Some(p)) => format!("{r}, {p}"),
+        (Some(r), None) => r,
+        (None, Some(p)) => p,
+        (None, None) => "No team notices".to_string(),
+    }
+}
+
 /// "Your reports" with the number of reports that changed since last seen.
 pub fn reports_label(updates: usize) -> String {
     if updates == 0 {
@@ -796,6 +817,7 @@ pub fn Nav() -> impl IntoView {
                                 let notifs = notifications.get().and_then(|r| r.ok()).unwrap_or_default();
                                 let auto_placed = notifs.auto_placed;
                                 let count = notifs.pending_requests.len() + auto_placed;
+                                let label = bell_label(notifs.pending_requests.len(), auto_placed);
                                 if count == 0 {
                                     return ().into_any();
                                 }
@@ -808,7 +830,8 @@ pub fn Nav() -> impl IntoView {
                                             on:click=move |_| notif_open.update(|v| *v = !*v)
                                             class="relative inline-flex h-8 items-center gap-2 rounded-ctl px-2 text-label text-secondary transition-colors hover:bg-ink-3 hover:text-primary cursor-pointer"
                                             aria-expanded=move || notif_open.get().to_string()
-                                            aria-label=if auto_placed == 0 { format!("Join requests: {count} waiting") } else { format!("Team notices: {count} waiting") }
+                                            aria-label=label.clone()
+                                            title=label
                                         >
                                             <svg class="size-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
                                                 <path stroke-linecap="round" stroke-linejoin="round" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
@@ -997,7 +1020,8 @@ pub fn Nav() -> impl IntoView {
                         return ().into_any();
                     };
                     let pages = nav_model(team).hub_pages(&hub);
-                    if pages.is_empty() {
+                    // One page is no choice: no sub-navigation row (M160 R1d).
+                    if pages.len() < 2 {
                         return ().into_any();
                     }
                     view! {
@@ -1032,6 +1056,13 @@ pub fn Nav() -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_bell_label_names_what_it_counts() {
+        assert_eq!(bell_label(0, 1), "1 new member placed");
+        assert_eq!(bell_label(2, 0), "2 join requests");
+        assert_eq!(bell_label(1, 3), "1 join request, 3 new members placed");
+    }
 
     #[test]
     fn every_page_has_a_hub_and_lands_in_it() {

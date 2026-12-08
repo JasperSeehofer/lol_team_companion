@@ -335,7 +335,11 @@ test.describe("M160 frames", () => {
     if (DIR) {
       const outDir = path.join(DIR, SUB);
       fs.mkdirSync(outDir, { recursive: true });
-      await page.evaluate(() => window.scrollTo(0, 0)).catch(() => {});
+      // The open note field in view (the row centred), not the top of the page.
+      await playerRow
+        .locator("textarea")
+        .evaluate((el) => el.scrollIntoView({ block: "center" }))
+        .catch(() => {});
       await page.waitForTimeout(200);
       await page.screenshot({ path: path.join(outDir, "player-notes-expanded-1280.png"), fullPage: false });
     }

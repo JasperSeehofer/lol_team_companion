@@ -23,11 +23,11 @@ test("team: create a new team and see the team page", async ({ authedPage }) => 
   expect(filterRealErrors(errors)).toHaveLength(0);
 });
 
-test("team page: members see the roster and how players join, never 'not on a team'", async ({ teamPage }) => {
+test("team page: members see the roster and the invite panel, never 'not on a team'", async ({ teamPage }) => {
   const page = teamPage;
   await navigateTo(page, "/team/dashboard");
   await expect(page.getByRole("heading", { level: 2, name: "Roster" })).toBeVisible();
-  await expect(page.getByRole("heading", { level: 2, name: "How players join" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 2, name: "Invite a player" })).toBeVisible();
   await expect(page.locator("text=/not on a team/i")).toHaveCount(0);
   await expect(page.getByTestId("create-team")).toHaveCount(0);
 });

@@ -12,11 +12,12 @@ A line `Introduce: /route | Feature | How to try it.` inside an entry introduces
 
 #### Added
 - Without a team, the navigation shows your own pages and a "Find or create a team" link; the draft, game plan and review pages say a team is needed instead of failing.
-- A player who joins with an invite link for a position is placed in that starting slot when it is free; the leader and coaches see a notice with Undo.
+- A player who joins with an invite link for a position is placed in that starting slot when it is free; the leader and coaches see a notice with Undo (until the player's place changes).
 - Notes per opponent player on the dossier (collapsed until opened, saved as you leave the field).
 
 #### Changed
-- The getting-started checklist asks a new team to invite a teammate before filling the starting five.
+- The getting-started checklist asks a new team to invite a teammate before filling the starting five; for the leader and coaches that step links to "Invite a player", and the leader's first step names the team's region.
+- The team page no longer repeats how players join under its own heading; on a phone, "Invite a player" comes right after the roster.
 - The roster page is part of the team page; old /team/roster links still work.
 - Coaches can place players (not the leader or other coaches) and answer join requests; join-request notices reach coaches too.
 - The reminders about drafts without a plan and dossiers without a draft go to the leader and coaches only.

@@ -1048,13 +1048,8 @@ fn PlayerRow(player: OpponentPlayer, on_changed: Callback<()>) -> impl IntoView 
                     </p>
                 }
             })}
-            <div class="grid grid-cols-1 items-end gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
-                <Field id=field_id label="Riot ID" error=Signal::derive(move || error.get())>
-                    <TextField value=riot_id placeholder="Name#Tag" on_keydown=enter_submits(refresh) />
-                </Field>
-                <Button on_click=Callback::new(move |_| refresh.run(())) loading=Signal::derive(move || fetching.get())>"Refresh"</Button>
-                <Button variant=ButtonVariant::Quiet on_click=Callback::new(move |_| confirm.set(true))>"Remove"</Button>
-            </div>
+            // The note before the Riot ID row, so Remove stays the row's
+            // last control and is not read as part of the note (M160 R1d).
             <div class="flex flex-col gap-2">
                 {move || {
                     let expanded = notes_expanded.get();
@@ -1073,32 +1068,43 @@ fn PlayerRow(player: OpponentPlayer, on_changed: Callback<()>) -> impl IntoView 
                         }
                         .into_any()
                     } else {
+                        // One line: the note first (truncated), then its
+                        // button, left-aligned with the fields (M160 R1d).
                         view! {
-                            <Button
-                                variant=ButtonVariant::Quiet
-                                size=ButtonSize::Sm
-                                on_click=toggle_notes
-                                attr:aria-expanded=move || notes_expanded.get().to_string()
-                            >
-                                {move || if has_note.get() {
-                                    "Edit note"
-                                } else {
-                                    "Add note"
+                            <div class="flex min-w-0 items-center gap-3">
+                                {move || {
+                                    let preview = note_preview.get();
+                                    let has_preview = !preview.is_empty();
+                                    has_preview.then(|| view! {
+                                        <span class="min-w-0 truncate text-label text-secondary" data-testid="opp-note-preview">
+                                            {preview}
+                                        </span>
+                                    })
                                 }}
-                            </Button>
-                            {move || {
-                                let preview = note_preview.get();
-                                let has_preview = !preview.is_empty();
-                                has_preview.then(|| view! {
-                                    <span class="text-secondary text-label truncate" data-testid="opp-note-preview">
-                                        {preview}
-                                    </span>
-                                })
-                            }}
+                                <Button
+                                    variant=ButtonVariant::Quiet
+                                    size=ButtonSize::Touch
+                                    on_click=toggle_notes
+                                    attr:aria-expanded=move || notes_expanded.get().to_string()
+                                >
+                                    {move || if has_note.get() {
+                                        "Edit note"
+                                    } else {
+                                        "Add note"
+                                    }}
+                                </Button>
+                            </div>
                         }
                         .into_any()
                     }
                 }}
+            </div>
+            <div class="grid grid-cols-1 items-end gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
+                <Field id=field_id label="Riot ID" error=Signal::derive(move || error.get())>
+                    <TextField value=riot_id placeholder="Name#Tag" on_keydown=enter_submits(refresh) />
+                </Field>
+                <Button on_click=Callback::new(move |_| refresh.run(())) loading=Signal::derive(move || fetching.get())>"Refresh"</Button>
+                <Button variant=ButtonVariant::Quiet on_click=Callback::new(move |_| confirm.set(true))>"Remove"</Button>
             </div>
             <ConfirmDialog
                 id="remove-player"

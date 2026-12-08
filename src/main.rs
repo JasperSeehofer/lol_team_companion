@@ -437,8 +437,8 @@ async fn main() {
         // into the team page, M160) redirect here, in axum: a Leptos
         // `<Redirect>` rendered on the server left its 302 status behind for
         // later static-file responses on the same worker thread. A 307 keeps
-        // the #fragment, so /team/roster#joining-h still lands on the
-        // "How players join" section of /team/dashboard.
+        // the #fragment; an old /team/roster#joining-h link lands at the top
+        // of /team/dashboard (that section is gone, M160 R1d).
         .route("/solo", get(|| async { Redirect::temporary("/me") }))
         .route(
             "/analytics",

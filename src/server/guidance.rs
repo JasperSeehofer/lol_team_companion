@@ -202,12 +202,16 @@ pub async fn checklist_facts(db: &Surreal<Db>, user_id: &str) -> DbResult<Checkl
         .query(
             "LET $t = type::record('team', $tk); \
              SELECT VALUE role FROM team_member WHERE team = $t AND roster_type = 'starter'; \
-             SELECT count() AS n FROM join_request WHERE team = $t AND status = 'pending' GROUP ALL;",
+             SELECT count() AS n FROM join_request WHERE team = $t AND status = 'pending' GROUP ALL; \
+             SELECT VALUE region FROM $t;",
         )
         .bind(("tk", record_key(&team_id, "team")))
         .await?;
     let roles: Vec<String> = r.take(1).unwrap_or_default();
     let pending: Option<Count> = r.take(2).unwrap_or_default();
+    let region: Vec<String> = r.take(3).unwrap_or_default();
+    let viewer_leads = db::is_team_leader(db, user_id, &team_id).await?;
+    let viewer_manages = viewer_leads || db::is_team_leader_or_coach(db, user_id, &team_id).await?;
     let mut positions: Vec<&str> = roles
         .iter()
         .map(String::as_str)
@@ -224,6 +228,9 @@ pub async fn checklist_facts(db: &Surreal<Db>, user_id: &str) -> DbResult<Checkl
         reviews: counts.reviews,
         members: counts.members,
         pending_requests: pending.map(|c| c.n.max(0) as usize).unwrap_or(0),
+        team_region: region.into_iter().next().filter(|r| !r.is_empty()),
+        viewer_leads,
+        viewer_manages,
     })
 }
 

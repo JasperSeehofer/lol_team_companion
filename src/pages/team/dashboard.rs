@@ -509,6 +509,22 @@ pub async fn answer_auto_placed(member_user_id: String, undo: bool) -> Result<()
 
     let ctx = authz::authed().await?;
     let team_id = ctx.require_leader_or_coach().await?;
+    // A coach answers only for plain members (never the leader, never a
+    // coach): the same rule as placing someone by hand.
+    let actor_is_leader = db::is_team_leader(&ctx.db, &ctx.user.id, &team_id)
+        .await
+        .map_err(authz::server_err)?;
+    if !actor_is_leader {
+        let target_is_leader = db::is_team_leader(&ctx.db, &member_user_id, &team_id)
+            .await
+            .map_err(authz::server_err)?;
+        let target_is_coach = db::is_team_coach(&ctx.db, &member_user_id, &team_id)
+            .await
+            .map_err(authz::server_err)?;
+        if !crate::models::team::may_set_place(false, target_is_leader, target_is_coach, false) {
+            return Err(ServerFnError::new(authz::LEADER_ONLY));
+        }
+    }
     db::clear_auto_placed(&ctx.db, &team_id, &member_user_id, undo)
         .await
         .map_err(authz::server_err)
@@ -712,7 +728,6 @@ fn TeamView(
     let lead_open = RwSignal::new(false);
     let member_count = members.len();
     let region = team.region.clone();
-    let team_name = team.name.clone();
 
     let on_action = Callback::new(move |(user_id, name, action): (String, String, String)| {
         if action == "kick" {
@@ -922,8 +937,11 @@ fn TeamView(
             }
         />
         {can_manage.then(|| view! { <AutoPlacedNotices reload=reload placed=res.auto_placed /> })}
-        <div class="grid gap-x-12 gap-y-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
-            <div class="flex min-w-0 flex-col gap-12">
+        // One column below lg reads Roster, then Invite (checklist step 2
+        // sends people there), then the rest; from lg the right column spans
+        // both rows beside Roster and the games (M160 R1d).
+        <div class="grid gap-x-12 gap-y-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)] lg:grid-rows-[auto_1fr]">
+            <div class="flex min-w-0 flex-col gap-12 lg:col-start-1 lg:row-start-1">
                 <section aria-labelledby="roster-h" data-roster>
                     <SectionHeader title="Roster" id="roster-h" meta=if is_leader {
                         "Use a player's actions to start, bench or make them coach."
@@ -938,14 +956,15 @@ fn TeamView(
                     {group_list("Coaches", "coaches", groups.coaches.clone(), "No coach on the roster yet.")}
                     {(!unplaced.is_empty()).then(|| group_list("Not placed yet", "unplaced", unplaced.clone(), ""))}
                 </section>
-                <RecentGames games=res.games />
-                <PoolGaps gaps=res.gaps />
             </div>
-            <div class="flex min-w-0 flex-col gap-12">
+            <div class="flex min-w-0 flex-col gap-12 lg:col-start-2 lg:row-span-2 lg:row-start-1">
                 {can_manage.then(|| view! { <InvitePlayers team_name=team.name.clone() is_leader=is_leader invites=res.invites /> })}
-                <HowPlayersJoin team_name=team_name.clone() can_manage=can_manage requests=res.requests />
                 {can_manage.then(|| view! { <JoinRequests reload=reload requests=res.requests /> })}
                 <TeamNotes notes=res.notes />
+            </div>
+            <div class="flex min-w-0 flex-col gap-12 lg:col-start-1 lg:row-start-2">
+                <RecentGames games=res.games />
+                <PoolGaps gaps=res.gaps />
             </div>
         </div>
         {is_leader.then(|| view! { <EditTeam open=edit_open name=team.name.clone() team_region=team.region.clone() reload=reload /> })}
@@ -1109,7 +1128,7 @@ fn InvitePlayers(
         "Shown on the roster; you or the leader still place the player."
     };
     view! {
-        <section aria-labelledby="invite-h" data-team-invites>
+        <section id="invite" aria-labelledby="invite-h" data-team-invites class="scroll-mt-20">
             <SectionHeader title="Invite a player" id="invite-h" />
             <p class="mb-4 text-body text-secondary">{format!("A link that signs a new player up straight into {team_name}. They start as \u{201c}not placed yet\u{201d} {placed_by}.")}</p>
             <div class="grid grid-cols-2 gap-4">
@@ -1323,8 +1342,8 @@ fn AutoPlacedNotices(
                                     <div class="flex flex-wrap items-center justify-between gap-3" data-auto-placed-row=p.user_id.clone()>
                                         <p class="text-body text-primary">{format!("{} joined as {label} starter.", p.username)}</p>
                                         <span class="flex gap-2">
-                                            <Button size=ButtonSize::Sm variant=ButtonVariant::Quiet on_click=Callback::new(move |_| answer.run((uid_undo.clone(), name_undo.clone(), label_undo.clone(), true)))>"Undo"</Button>
-                                            <Button size=ButtonSize::Sm on_click=Callback::new(move |_| answer.run((uid_keep.clone(), name_keep.clone(), label_keep.clone(), false)))>"Keep"</Button>
+                                            <Button size=ButtonSize::Touch variant=ButtonVariant::Quiet on_click=Callback::new(move |_| answer.run((uid_undo.clone(), name_undo.clone(), label_undo.clone(), true)))>"Undo"</Button>
+                                            <Button size=ButtonSize::Touch on_click=Callback::new(move |_| answer.run((uid_keep.clone(), name_keep.clone(), label_keep.clone(), false)))>"Keep"</Button>
                                         </span>
                                     </div>
                                 </Callout>
@@ -1334,46 +1353,6 @@ fn AutoPlacedNotices(
                 }.into_any()
             })}
         </Suspense>
-    }
-}
-
-/// "How players join", after the invite panel (M160: moved here from the
-/// old roster page, which now redirects to this one): the invite link, the
-/// join form a teamless account finds on this page, and where the leader
-/// answers the requests.
-#[component]
-fn HowPlayersJoin(
-    team_name: String,
-    /// The viewer leads the team or coaches it: they see the waiting count
-    /// and answer under "Join requests" (M160 item 3).
-    can_manage: bool,
-    requests: Resource<Result<Vec<JoinRequest>, ServerFnError>>,
-) -> impl IntoView {
-    view! {
-        <section aria-labelledby="joining-h" data-roster-joining>
-            <SectionHeader title="How players join" id="joining-h" />
-            <p class="text-body text-secondary">
-                {format!("The team leader or a coach sends new players an invite link from the \u{201c}Invite a player\u{201d} panel: signing up with it puts them on {team_name} at once. Players who already have an account open this page without a team, find the team under \u{201c}Join a team\u{201d} and ask to join; the leader or a coach answers under \u{201c}Join requests\u{201d}. New members start as \u{201c}not placed yet\u{201d} until the leader or a coach puts them in the starting five, on the bench or with the coaches.")}
-            </p>
-            {can_manage.then(|| view! {
-                <Suspense fallback=|| ()>
-                    {move || requests.get().map(|r| {
-                        let n = r.as_ref().map(|l| l.len()).unwrap_or(0);
-                        view! {
-                            <p class="mt-3 text-body text-primary" data-pending-requests=n>
-                                {match n {
-                                    0 => "No requests waiting right now.".to_string(),
-                                    1 => "1 request is waiting.".to_string(),
-                                    n => format!("{n} requests are waiting."),
-                                }}
-                                " "
-                                <a href="#requests-h" attr:class="underline decoration-outline underline-offset-4 hover:decoration-accent">"Answer under \u{201c}Join requests\u{201d}"</a>
-                            </p>
-                        }
-                    })}
-                </Suspense>
-            })}
-        </section>
     }
 }
 

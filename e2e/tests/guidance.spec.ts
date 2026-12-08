@@ -61,6 +61,7 @@ test("the checklist ticks after creating a team and a draft, and hides on reques
   // The next open step is inviting a teammate, with a link to the team page.
   const current = checklist.locator('li[aria-current="step"]');
   await expect(current).toContainText("Invite a teammate");
+  await expect(current.getByRole("link", { name: /Invite a player/ })).toHaveAttribute("href", "/team/dashboard#invite");
 
   await createDraft(page, `Guide draft ${Date.now()}`);
   await navigateTo(page, "/");

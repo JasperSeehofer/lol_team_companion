@@ -332,6 +332,13 @@ pub struct ChecklistFacts {
     pub members: usize,
     /// Join requests waiting for the leader (a teammate is on the way).
     pub pending_requests: usize,
+    /// The team's region, named in the leader's done label for step 1 (a
+    /// wrong region is then easy to spot).
+    pub team_region: Option<String>,
+    /// The viewer leads the team (step 1 reads "Created, EUW").
+    pub viewer_leads: bool,
+    /// The viewer leads or coaches the team (step 2 has "Invite a player").
+    pub viewer_manages: bool,
 }
 
 /// One checklist step, ready for `PrepSequence`.
@@ -378,6 +385,38 @@ fn count(n: usize, one: &str, many: &str) -> String {
     }
 }
 
+/// Step 2. The leader or a coach gets the action ("Invite a player" on
+/// the team page); a player gets the same fact with no button.
+fn invite_step(f: &ChecklistFacts, team: bool) -> ChecklistItem {
+    let done = f.members > 1 || f.pending_requests > 0;
+    let detail = if f.members > 1 {
+        format!("{} on the team.", count(f.members, "member", "members"))
+    } else if f.pending_requests > 0 {
+        "A join request is waiting on the team page.".to_string()
+    } else {
+        "The leader or a coach sends an invite link from the team page; players with an account ask to join there."
+            .to_string()
+    };
+    let status = if f.members > 1 {
+        count(f.members, "member", "members")
+    } else {
+        "Request waiting".to_string()
+    };
+    let href = (team && f.viewer_manages).then_some("/team/dashboard#invite");
+    let mut it = item(
+        "Invite a teammate",
+        detail,
+        done,
+        status,
+        href,
+        "Invite a player",
+    );
+    if team && !f.viewer_manages && !done {
+        it.status = "To do".to_string();
+    }
+    it
+}
+
 /// The seven getting-started steps. Each is done only when the records
 /// show it; a user who joins an established team finds the team's steps
 /// ticked already.
@@ -392,29 +431,14 @@ pub fn checklist(f: &ChecklistFacts) -> Vec<ChecklistItem> {
                 None => "Create a team, or use your team's invite link, or find your team and ask to join.".to_string(),
             },
             team,
-            "Done".to_string(),
+            match (&f.team_region, f.viewer_leads) {
+                (Some(r), true) => format!("Created, {r}"),
+                _ => "Done".to_string(),
+            },
             Some("/team/dashboard"),
             "Create or join your team",
         ),
-        item(
-            "Invite a teammate",
-            if f.members > 1 {
-                format!("{} on the team.", count(f.members, "member", "members"))
-            } else if f.pending_requests > 0 {
-                "A join request is waiting on the team page.".to_string()
-            } else {
-                "The team leader or a coach sends an invite link from the team page. Teammates who already have an account find your team on the team page, then ask to join."
-                    .to_string()
-            },
-            f.members > 1 || f.pending_requests > 0,
-            if f.members > 1 {
-                count(f.members, "member", "members")
-            } else {
-                "Request waiting".to_string()
-            },
-            t("/team/dashboard#joining-h"),
-            "How teammates join",
-        ),
+        invite_step(f, team),
         item(
             "Fill the starting five",
             if f.starting_positions >= 5 {
@@ -772,6 +796,7 @@ mod tests {
         let mut f = ChecklistFacts {
             team_name: Some("Northgate".into()),
             members: 1,
+            viewer_manages: true,
             ..Default::default()
         };
         let items = checklist(&f);
@@ -809,6 +834,7 @@ mod tests {
             reviews: 6,
             members: 6,
             pending_requests: 0,
+            ..Default::default()
         };
         let items = checklist(&f);
         assert!(checklist_complete(&items));
@@ -841,6 +867,7 @@ mod tests {
             reviews: 1,
             members: 2,
             pending_requests: 0,
+            ..Default::default()
         });
         assert!(!checklist_due(true, &[], &done, false));
         assert!(checklist_due(true, &[], &done, true));
@@ -857,10 +884,26 @@ mod tests {
             team_name: Some("NewTeam".into()),
             members: 1,
             starting_positions: 0,
+            team_region: Some("EUW".into()),
+            viewer_leads: true,
+            viewer_manages: true,
             ..Default::default()
         };
         let items = checklist(&f);
         assert_eq!(next_step(&items), Some(1));
+        // The leader's step 1 names the region; step 2 is the action.
+        assert_eq!(items[0].status, "Created, EUW");
+        assert_eq!(items[1].href.as_deref(), Some("/team/dashboard#invite"));
+        assert_eq!(items[1].action, "Invite a player");
+        // A player sees the same fact with no button, and plain "Done".
+        let player = checklist(&ChecklistFacts {
+            viewer_leads: false,
+            viewer_manages: false,
+            ..f.clone()
+        });
+        assert_eq!(player[0].status, "Done");
+        assert_eq!(player[1].href, None);
+        assert_eq!(player[1].status, "To do");
     }
 
     #[test]
