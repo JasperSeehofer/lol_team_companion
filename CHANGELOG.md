@@ -14,7 +14,6 @@ A line `Introduce: /route | Feature | How to try it.` inside an entry introduces
 - Without a team, the navigation shows your own pages and a "Find or create a team" link; the draft, game plan and review pages say a team is needed instead of failing.
 - A player who joins with an invite link for a position is placed in that starting slot when it is free; the leader and coaches see a notice with Undo.
 - Notes per opponent player on the dossier (collapsed until opened, saved as you leave the field).
-- Draft trees can be renamed, and their opponent is picked from the team's dossiers.
 
 #### Changed
 - The getting-started checklist asks a new team to invite a teammate before filling the starting five.

@@ -304,11 +304,11 @@ test.describe("M160 frames", () => {
     await expect(playerRow).toContainText("NotesPlayer", { timeout: 5000 });
     
     // Add a note
+    const noteText = "This player is very aggressive in lane";
     try {
       await playerRow.getByRole("button", { name: "Add note" }).click({ timeout: 3000 });
       const textarea = playerRow.locator("textarea");
       await expect(textarea).toBeVisible({ timeout: 2000 });
-      const noteText = "This player is very aggressive in lane";
       await textarea.fill(noteText);
       // Blur to save
       await playerRow.locator("#opp-riot-mid").click({ timeout: 3000 });
@@ -338,55 +338,6 @@ test.describe("M160 frames", () => {
       await page.evaluate(() => window.scrollTo(0, 0)).catch(() => {});
       await page.waitForTimeout(200);
       await page.screenshot({ path: path.join(outDir, "player-notes-expanded-1280.png"), fullPage: false });
-    }
-  });
-
-  // 7. tree-meta: reuse tree-meta.spec.ts's setup; capture /tree-drafter with a tree open (title "vs {dossier}") and with the Edit form open.
-  test("tree-meta: /tree-drafter with tree open and Edit form open", async ({ teamPage: page }) => {
-    await page.setViewportSize({ width: 1280, height: 800 });
-    const ts = Date.now();
-    const dossierName = `MetaDossier_${ts}`;
-    const treeName = `MetaTree_${ts}`;
-    
-    // Create a scouting dossier on /opponents (from tree-meta.spec.ts)
-    await navigateTo(page, "/opponents");
-    await page.getByTestId("new-opponent").click();
-    const dialog = page.getByRole("dialog", { name: "New opponent" });
-    await dialog.locator("#opp-new-name").fill(dossierName);
-    await dialog.getByRole("button", { name: "Add opponent" }).click();
-    await expect(page.getByTestId("dossier-list").getByRole("button", { name: dossierName })).toBeVisible({ timeout: 10000 });
-    
-    // Create a tree, picking the dossier in the opponent select
-    await navigateTo(page, "/tree-drafter");
-    await page.locator("#tree-name").fill(treeName);
-    await page.locator("#tree-opponent").selectOption({ label: dossierName });
-    await page.getByRole("button", { name: "Create tree" }).click();
-    const list = page.getByTestId("tree-list");
-    await expect(list.getByRole("button", { name: treeName })).toHaveAttribute("aria-pressed", "true", { timeout: 5000 });
-    
-    // Capture with tree open (title "vs {dossier}")
-    await settle(page);
-    try {
-      await expect(page.getByTestId("tree-title")).toHaveText(treeName);
-      await expect(page.getByTestId("tree-opponent-label")).toHaveText(`vs ${dossierName}`);
-    } catch (e) {
-      // Before run: just capture the page as it is
-    }
-    await frames(page, "tree-meta");
-    
-    // Capture with the Edit form open
-    try {
-      await page.getByTestId("tree-edit-open").click({ timeout: 3000 });
-      const form = page.getByTestId("tree-edit-form");
-      await expect(form).toBeVisible({ timeout: 3000 });
-    } catch {}
-    await page.waitForTimeout(300);
-    if (DIR) {
-      const outDir = path.join(DIR, SUB);
-      fs.mkdirSync(outDir, { recursive: true });
-      await page.evaluate(() => window.scrollTo(0, 0)).catch(() => {});
-      await page.waitForTimeout(200);
-      await page.screenshot({ path: path.join(outDir, "tree-meta-edit-1280.png"), fullPage: false });
     }
   });
 });
