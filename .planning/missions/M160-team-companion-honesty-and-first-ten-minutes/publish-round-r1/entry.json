@@ -1,25 +1,25 @@
 {
   "id": "m160-r1-team-companion-honesty-and-first-ten-minutes",
   "title": "Team Companion: solo mode, founder order, coach rights, honest errors (R1)",
-  "date": "2026-11-17",
+  "date": "2026-12-08",
   "mission": "M160",
   "status": "open",
-  "summary": "Round 1 plus fix round R1b. Shipped on the branch:\n- Solo players see only their own hub and a 'Find or create a team' link. The draft, plan and review pages say a team is needed instead of failing.\n- The checklist asks a founder to invite before filling the starting five, and invited players land in their open starter slot. The leader and coaches see a notice with Undo.\n- The roster page is folded into one team page (/team/roster redirects).\n- Coaches can place players and answer join requests. They can't touch the leader, other coaches, team info, kicks or leadership.\n- Nudges are role-filtered.\n- No 'RIOT_API_KEY' or 'error running server function' text reaches users, and failed loads say so with Retry.\n- Dead server functions are deleted, and opponent players get notes.\n- Trees can be renamed and their opponent picked from the team's dossiers (fixed in R1b after the verifier's FIX).\n- CHANGELOG entries are added, and a frames-m160 capture spec is written.\n\nCI is NOT green on the tip yet. Since 2026-11-17 16:43 UTC every run, other missions' included, fails at 'Install e2e dependencies' (npm ci / playwright install), so Playwright never ran. The check, clippy, unit and integration tests and the design lint do pass. Item 9's fix and the frame strips are therefore untested in CI.\nThe tree-drafter panic the verifier saw predates the branch: the same panic is on main's M148 run of 2026-10-17.\nThe lesson pipeline (item 10) is R2. Details are in REPORT-R1.md and REPORT-R1b.md.",
+  "summary": "Items 1-8 of M160 are on the branch with CI green on all five jobs, Playwright included (227 of 227; run 47958674648 on 627d938). The final tip's own run is in REPORT-R1c.md.\n- Solo players see only their own hub and a 'Find or create a team' link. The draft, plan and review pages say a team is needed instead of failing.\n- The checklist asks a founder to invite before filling the starting five. An invited player lands in their open starter slot, and the leader and coaches get a notice with Undo.\n- One team page (/team/roster redirects to it).\n- Coaches can place players and answer join requests, but cannot touch the leader, other coaches, team info, kicks or leadership.\n- Nudges go only to the roles they are for.\n- No developer text in error messages, and failed loads say so with Retry.\n- Dead server functions are deleted, and opponent players get notes.\n- CHANGELOG entries are done. Before and after frame strips are captured, and the atelier verdict is FIX on polish (listed in REPORT-R1c).\nItem 9 (tree meta) failed CI again and moved to R2 with item 10 (lesson pipeline).\nR1b's 'outside outage' was really ubuntu-latest breaking Playwright. Merging main brought M149's 24.04 pin, which fixed it.",
   "questions": [
     {
-      "text": "Merge M160 into main once CI is green on the tip (Playwright included) and the fresh verifier passes? (Deploy stays a separate card.)",
+      "text": "Merge M160 (items 1-8) into main once the fresh verifier passes? CI is green; deploy stays a separate card.",
       "kind": "merge",
       "chips": [
         {
           "label": "Yes, merge",
-          "consequence": "Items 1-9 land on main; deploy follows through 82-release.sh behind its own card."
+          "consequence": "Items 1-8 land on main; deploy follows through 82-release.sh behind its own card."
         },
         {
           "label": "Not yet",
-          "consequence": "The branch waits; R2 (lesson pipeline, CHANGELOG, frames) builds on it first."
+          "consequence": "The branch waits; R2 takes the atelier polish list, then items 9 and 10."
         }
       ],
-      "recommend": "Yes, merge, but only after a green CI run on the tip and a fresh PASS. CI is currently blocked by an outside install failure, not by this branch."
+      "recommend": "Yes, merge. CI is fully green and the atelier's FIX is polish that can follow in R2."
     },
     {
       "text": "Coaches can now answer join requests too. That goes one step past 'Coaches too' (invite and place), and it means coaches see a requester's username. Keep it?",
