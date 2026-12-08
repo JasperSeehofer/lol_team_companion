@@ -603,7 +603,7 @@ async fn auto_place_cross_tenant() {
 /// An auto-placed member, then the leader's own decision: a stale notice can
 /// no longer undo it (R1d security fix).
 async fn auto_placed_mo() -> (
-    surrealdb::Surreal<surrealdb::engine::local::Db>,
+    std::sync::Arc<surrealdb::Surreal<surrealdb::engine::local::Db>>,
     String,
     String,
     String,
