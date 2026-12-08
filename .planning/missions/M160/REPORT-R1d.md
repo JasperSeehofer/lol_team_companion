@@ -11,7 +11,7 @@
 
 | VERIFY-R1b item | State | How / where |
 |---|---|---|
-| BLOCKING: the stale auto-place Undo could demote a coach or the leader | **Fixed** | See "The security fix" below. Commits on the branch before `4a073a8` (security) and `4a073a8` (atelier, including the `answer_auto_placed` guard), `4b66d28` (test type fix). |
+| BLOCKING: the stale auto-place Undo could demote a coach or the leader | **Fixed** | See "The security fix" below. Commits `77fc6ac` (security) and `4a073a8` (atelier, including the `answer_auto_placed` guard), `4b66d28` (test type fix). |
 | BLOCKING: 44 px touch targets (auto-place Undo/Keep) | **Fixed** | `ButtonSize::Touch` on Undo and Keep, and on the player-notes Add/Edit note button (`src/pages/team/dashboard.rs`, `src/pages/opponents.rs`). |
 | Atelier, checklist | **Fixed** | See "The atelier fixes" below. |
 | Atelier, team page (leader and coach) | **Fixed** | See "The atelier fixes" below. |
