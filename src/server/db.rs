@@ -1188,6 +1188,9 @@ pub async fn list_auto_placed(db: &Surreal<Db>, team_id: &str) -> DbResult<Vec<A
 /// the mark is cleared. Only a member of `team_id` who was placed
 /// automatically and not answered yet can be changed; anyone else (the
 /// leader, a member placed by hand, another team's member) is `NotFound`.
+/// Undo also needs the member to still be a starter and not the leader, in
+/// the same guarded UPDATE (every place or leadership change clears the mark
+/// too, so a stale notice can never demote a coach or the leader).
 pub async fn clear_auto_placed(
     db: &Surreal<Db>,
     team_id: &str,
@@ -1197,7 +1200,8 @@ pub async fn clear_auto_placed(
     let sql = if undo {
         "UPDATE team_member SET roster_type = 'member', auto_placed_at = NONE \
          WHERE team = type::record('team', $team_key) AND user = type::record('user', $user_key) \
-         AND auto_placed_at != NONE RETURN AFTER"
+         AND auto_placed_at != NONE AND roster_type = 'starter' \
+         AND user != type::record('team', $team_key).created_by RETURN AFTER"
     } else {
         "UPDATE team_member SET auto_placed_at = NONE \
          WHERE team = type::record('team', $team_key) AND user = type::record('user', $user_key) \
@@ -1973,8 +1977,8 @@ pub async fn assign_to_slot(
             "BEGIN TRANSACTION; \
              IF array::len((SELECT id FROM team_member WHERE team = type::record('team', $team_key) AND user = type::record('user', $user_key))) = 0 { THROW 'NOT_MEMBER' }; \
              IF $protect_leader AND array::len((SELECT id FROM team_member WHERE team = type::record('team', $team_key) AND role = $role AND roster_type = 'starter' AND user = type::record('team', $team_key).created_by)) > 0 { THROW 'LEADER_ONLY' }; \
-             UPDATE team_member SET roster_type = 'substitute' WHERE team = type::record('team', $team_key) AND role = $role AND roster_type = 'starter'; \
-             UPDATE team_member SET role = $role, roster_type = 'starter' WHERE team = type::record('team', $team_key) AND user = type::record('user', $user_key); \
+             UPDATE team_member SET roster_type = 'substitute', auto_placed_at = NONE WHERE team = type::record('team', $team_key) AND role = $role AND roster_type = 'starter'; \
+             UPDATE team_member SET role = $role, roster_type = 'starter', auto_placed_at = NONE WHERE team = type::record('team', $team_key) AND user = type::record('user', $user_key); \
              COMMIT TRANSACTION;",
         )
         .bind(("team_key", record_key(team_id, "team")))
@@ -2027,9 +2031,9 @@ pub async fn set_member_place(
     place: RosterPlace,
 ) -> DbResult<()> {
     let query = if place == RosterPlace::Coach {
-        "UPDATE team_member SET roster_type = $place, role = 'unassigned' WHERE team = type::record('team', $team_key) AND user = type::record('user', $user_key) RETURN id"
+        "UPDATE team_member SET roster_type = $place, role = 'unassigned', auto_placed_at = NONE WHERE team = type::record('team', $team_key) AND user = type::record('user', $user_key) RETURN id"
     } else {
-        "UPDATE team_member SET roster_type = $place WHERE team = type::record('team', $team_key) AND user = type::record('user', $user_key) RETURN id"
+        "UPDATE team_member SET roster_type = $place, auto_placed_at = NONE WHERE team = type::record('team', $team_key) AND user = type::record('user', $user_key) RETURN id"
     };
     let mut r = db
         .query(query)

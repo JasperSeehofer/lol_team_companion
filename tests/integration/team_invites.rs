@@ -599,3 +599,67 @@ async fn auto_place_cross_tenant() {
     assert_eq!(place_of(&db, &carl).await, ("starter".to_string(), true));
     assert_eq!(db::list_auto_placed(&db, &team).await.unwrap().len(), 1);
 }
+
+/// An auto-placed member, then the leader's own decision: a stale notice can
+/// no longer undo it (R1d security fix).
+async fn auto_placed_mo() -> (
+    surrealdb::Surreal<surrealdb::engine::local::Db>,
+    String,
+    String,
+    String,
+) {
+    let db = common::test_db().await;
+    let lead = new_user(&db, "lead").await;
+    let team = db::create_team(&db, &lead, "Northgate".into(), "EUW".into())
+        .await
+        .unwrap();
+    mid_code(&db, &lead, &team, "MID-STALE").await;
+    let mo = new_user(&db, "mo").await;
+    db::redeem_team_invite(&db, &mo, "MID-STALE").await.unwrap();
+    assert_eq!(place_of(&db, &mo).await, ("starter".to_string(), true));
+    (db, lead, team, mo)
+}
+
+#[tokio::test]
+async fn stale_auto_place_undo_cannot_unmake_a_coach() {
+    let (db, _lead, team, mo) = auto_placed_mo().await;
+    db::set_member_place(&db, &team, &mo, db::RosterPlace::Coach)
+        .await
+        .unwrap();
+    assert!(matches!(
+        db::clear_auto_placed(&db, &team, &mo, true).await,
+        Err(DbError::NotFound)
+    ));
+    assert_eq!(place_of(&db, &mo).await, ("coach".to_string(), false));
+    assert!(db::list_auto_placed(&db, &team).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn stale_auto_place_undo_cannot_demote_the_new_leader() {
+    let (db, _lead, team, mo) = auto_placed_mo().await;
+    lol_team_companion::server::account::hand_over_leadership(&db, &team, &mo)
+        .await
+        .unwrap();
+    assert!(matches!(
+        db::clear_auto_placed(&db, &team, &mo, true).await,
+        Err(DbError::NotFound)
+    ));
+    assert_eq!(place_of(&db, &mo).await, ("starter".to_string(), false));
+    assert!(db::is_team_leader(&db, &mo, &team).await.unwrap());
+}
+
+#[tokio::test]
+async fn benching_an_auto_placed_starter_clears_the_mark() {
+    let (db, _lead, team, mo) = auto_placed_mo().await;
+    let sam = new_user(&db, "sam").await;
+    db::join_team(&db, &sam, &team).await.unwrap();
+    db::assign_to_slot(&db, &team, &sam, "mid", false)
+        .await
+        .unwrap();
+    assert_eq!(place_of(&db, &mo).await, ("substitute".to_string(), false));
+    assert!(db::list_auto_placed(&db, &team).await.unwrap().is_empty());
+    assert!(matches!(
+        db::clear_auto_placed(&db, &team, &mo, true).await,
+        Err(DbError::NotFound)
+    ));
+}

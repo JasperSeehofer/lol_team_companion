@@ -360,6 +360,7 @@ pub async fn hand_over_leadership(
              LET $n = type::record('user', $user_key); \
              IF (SELECT VALUE id FROM team_member WHERE team = $t AND user = $n) = [] { THROW 'NOT_MEMBER' }; \
              UPDATE $t SET created_by = $n; \
+             UPDATE team_member SET auto_placed_at = NONE WHERE team = $t AND user = $n; \
              COMMIT TRANSACTION;",
         )
         .bind(("team_key", record_key(team_id, "team")))
