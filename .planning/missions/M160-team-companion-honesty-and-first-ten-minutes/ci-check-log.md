@@ -1,23 +1,306 @@
-# CI check log, run 40403819841 (0dcc401de95d13a829bb3cf06d6f285cea24d141)
+# CI check log, run 48016545380 (4a073a89559bcc7c64b95b44972a0e161e81a6f7)
 
 Last 300 lines of the Check, lint, unit tests job.
 
 ```
-=== Format check ===
-Diff in /home/runner/work/lol_team_companion/lol_team_companion/src/models/guidance.rs:856:
-         let n = pick_nudge(true, &f, &[], None).unwrap();
-         assert_eq!(n.kind, NudgeKind::DraftWithoutPlan);
-         assert_eq!(n.href, "/game-plan?draft_id=draft:d");
--        
-+
-         // With DraftWithoutPlan muted, they see DossierWithoutDraft
-         let muted = [row(NudgeKind::DraftWithoutPlan.key(), false, true)];
-         let n = pick_nudge(true, &f, &muted, None).unwrap();
-Diff in /home/runner/work/lol_team_companion/lol_team_companion/src/models/guidance.rs:863:
-         assert_eq!(n.kind, NudgeKind::DossierWithoutDraft);
--        
-+
-         // Regular member sees nothing
-         f.viewer_manages = false;
-         assert!(pick_nudge(true, &f, &[], None).is_none());
+test models::review_together::tests::suggested_accepts_follow_vote_order_up_to_three ... ok
+test models::review_together::tests::the_quiet_nudge_is_a_count_and_needs_three_sessions ... ok
+test models::review_together::tests::voices_read_as_one_team_line ... ok
+test models::series::tests::series_round_trips_json ... ok
+test models::review_together::tests::writing_turns_revealed_after_the_deadline_at_read_time ... ok
+test models::share::tests::kinds_round_trip ... ok
+test models::team::tests::a_coach_places_only_plain_members_and_never_makes_coaches ... ok
+test models::team::tests::the_leader_may_place_anyone_anywhere ... ok
+test models::user::tests::join_request_round_trips_json ... ok
+test models::user::tests::team_member_no_summoner_round_trips ... ok
+test models::utils::tests::error_text_strips_the_wrapper ... ok
+test models::team_note::tests::team_note_round_trips_json ... ok
+test models::user::tests::team_member_round_trips_json ... ok
+test models::utils::tests::test_different_year_absolute ... ok
+test models::utils::tests::test_empty_string_returns_empty ... ok
+test models::utils::tests::test_hours_ago_plural ... ok
+test models::utils::tests::test_future_timestamp_falls_to_absolute ... ok
+test models::utils::tests::test_hours_ago_singular ... ok
+test models::utils::tests::test_minutes_ago_plural ... ok
+test models::utils::tests::test_parse_failure_returns_input ... ok
+test models::utils::tests::test_just_now ... ok
+test models::utils::tests::test_same_year_absolute ... ok
+test models::utils::tests::test_minutes_ago_singular ... ok
+test pages::action_items::tests::arrow_neighbours_stop_at_the_ends ... ok
+test pages::action_items::tests::due_labels_drop_this_year ... ok
+test pages::admin::hub::tests::the_hub_lists_every_admin_area ... ok
+test pages::action_items::tests::dom_ids_use_the_record_key ... ok
+test pages::admin::reimport::tests::the_report_says_what_happened ... ok
+test pages::action_items::tests::groups_sort_by_due_day_then_newest ... ok
+test pages::admin::traits::tests::form_keys_must_be_in_the_vocabulary ... ok
+test pages::admin::traits::tests::role_order_survives_an_edit ... ok
+test pages::admin::traits::tests::search_and_filter ... ok
+test pages::auth::register::tests::only_a_ticked_box_counts ... ok
+test pages::auth::register::tests::the_refusal_uses_the_labels_words ... ok
+test pages::champion_pool::tests::keyboard_moves_step_one_tier_and_stop_at_the_ends ... ok
+test pages::draft::tests::champion_in_pool_no_warning ... ok
+test pages::draft::tests::champion_not_in_pool_with_class_gap_warns ... ok
+test pages::draft::tests::champion_not_in_pool_without_class_gap_no_warning ... ok
+test pages::draft::tests::empty_inputs_no_panic ... ok
+test pages::design_marks::tests::mark_files_match_the_table ... ok
+test pages::draft::tests::stored_opponent_names_map_to_their_dossier ... ok
+test pages::draft::tests::side_switch_changes_checked_slots ... ok
+test pages::draft::tests::wrong_side_slot_no_warning ... ok
+test pages::draft_graph::tests::argue_prefills_the_strongest_pair ... ok
+test pages::draft_graph::tests::form_maps_loses_to_a_reversed_counter ... ok
+test pages::draft_graph::tests::profile_rows_show_what_a_pick_adds ... ok
+test pages::draft_graph::tests::reason_lines_follow_the_canvas_language ... ok
+test pages::draft_graph::tests::strengths_are_said_in_words ... ok
+test pages::draft_graph::tests::words_for_parts_slots_roles_and_pools ... ok
+test pages::home::tests::a_stale_dossier_needs_attention_and_no_opponent_points_at_dossiers ... ok
+test pages::home::tests::a_series_review_step_reads_game_by_game ... ok
+test pages::home::tests::no_match_no_steps ... ok
+test pages::home::tests::a_started_match_offers_the_review_even_without_preparation ... ok
+test pages::home::tests::earlier_work_never_makes_a_step_done ... ok
+test pages::home::tests::start_a_draft_carries_the_match ... ok
+test pages::home::tests::the_review_is_next_once_the_match_started ... ok
+test pages::home::tests::the_field_sentence_counts_done_steps_from_the_records ... ok
+test pages::home::tests::the_review_step_follows_the_games_session ... ok
+test pages::home::tests::the_sequence_advances_as_artefacts_exist ... ok
+test pages::legal::datenschutz::tests::every_purpose_has_a_legal_basis ... ok
+test pages::legal::datenschutz::tests::match_cache_retention_matches_the_default ... ok
+test pages::legal::datenschutz::tests::every_table_is_accounted_for ... ok
+test pages::legal::datenschutz::tests::files_outside_the_database_are_described ... ok
+test pages::legal::terms::tests::the_owners_facts_are_filled_in ... ok
+test pages::legal::datenschutz::tests::the_listed_tables_exist ... ok
+test pages::legal::terms::tests::liability_and_law_are_stated ... ok
+test pages::match_detail::tests::kda_never_breaks ... ok
+test pages::match_detail::tests::near_window_takes_the_events_nearest_the_playhead ... ok
+test pages::match_detail::tests::recalls_are_drawn_only_from_purchases_and_say_inferred ... ok
+test pages::match_detail::tests::an_inferred_recall_says_so ... ok
+test pages::match_detail::tests::scoreboard_rows_are_in_role_order_and_padded ... ok
+test pages::match_detail::tests::verdicts_and_bars ... ok
+test pages::match_detail::tests::crowded_markers_take_the_second_lane ... ok
+test pages::me::tests::lp_points_span_the_box ... ok
+test pages::me::tests::lp_source_says_where_points_come_from ... ok
+test pages::me::tests::windows_cut_off_where_they_say ... ok
+test pages::opponents::tests::evidence_line_counts_players_and_champions ... ok
+test pages::opponents::tests::surveyed_line_flags_stale_dossiers ... ok
+test pages::me::tests::ranks_read_as_words ... ok
+test pages::personal_learnings::tests::filters_and_titles ... ok
+test pages::post_game::tests::patterns_count_closed_session_cards_once_per_session ... ok
+test pages::share::tests::only_a_base_crop_carries_the_ours_label ... ok
+test pages::me::tests::trends_sort_by_any_column_stably ... ok
+test pages::share::tests::the_strip_names_a_base_only_from_the_data ... ok
+test pages::stats::tests::games_group_newest_first_with_every_member ... ok
+test pages::team::dashboard::tests::coach_actions_have_no_coach_lead_or_kick ... ok
+test pages::team::dashboard::tests::coach_actions_hide_the_leaders_starting_positions ... ok
+test pages::team::dashboard::tests::leader_actions_skip_the_current_place ... ok
+test pages::team::dashboard::tests::roster_groups_by_place ... ok
+test server::account::tests::a_screenshot_entry_is_base64_webp ... ok
+test server::account::tests::anonymised_rows_lose_what_their_author_wrote ... ok
+test server::account::tests::deleting_a_team_covers_every_team_link ... ok
+test server::account::tests::every_route_with_an_id_is_cut_from_anonymised_reports ... ok
+test server::account::tests::every_user_link_has_a_treatment ... ok
+test pages::share::tests::tiers_and_places_read_as_words ... ok
+test pages::post_game::tests::a_match_fills_only_empty_or_its_own_outcome ... ok
+test server::account::tests::the_deletion_query_covers_every_link ... ok
+test server::attachments::tests::file_names_are_plain_keys_only ... ok
+test server::attachments::tests::nothing_happens_without_an_installed_dir ... ok
+test server::attachments::tests::metadata_does_not_survive ... ok
+test server::attachments::tests::sniffs_by_magic_bytes_only ... ok
+test server::attachments::tests::re_encodes_to_webp_and_refuses_the_rest ... ok
+test pages::community::tests::ui_strings_use_the_approved_money_words ... ok
+test server::attachments::tests::store_exists_remove_in_a_temp_dir ... ok
+test server::auth::tests::hashes_are_non_deterministic ... ok
+test server::auth::tests::hash_and_verify_password ... ok
+test server::auth::tests::async_verify_matches_sync ... ok
+test server::authz::last_seen_tests::a_visit_is_written_once_an_hour ... ok
+test server::bug_report_export::tests::atomic_write_leaves_no_temp_file ... ok
+test server::bug_report_export::tests::default_inbox_path_lives_under_docs ... ok
+test server::bug_report_export::tests::empty_list_renders_placeholder ... ok
+test server::bug_report_export::tests::feedback_path_is_a_sibling ... ok
+test server::bug_report_export::tests::groups_bug_before_wishlist ... ok
+test server::bug_report_export::tests::h2_truncates_description_to_60_chars ... ok
+test server::bug_report_export::tests::jsonl_has_one_valid_line_per_item ... ok
+test server::bug_report_export::tests::markdown_has_one_block_per_report_whatever_the_text ... ok
+test server::bug_report_export::tests::newest_first_within_group ... ok
+test server::bug_report_export::tests::request_without_exporter_is_a_noop ... ok
+test server::bug_report_export::tests::tolerates_unwritable_path ... ok
+test server::auth::tests::wrong_password_fails_verification ... ok
+test server::community::changelog::tests::introduce_lines_mark_introductions ... ok
+test server::community::changelog::tests::parses_entries_sections_and_items ... ok
+test server::community::changelog::tests::slugs_and_dates ... ok
+test server::auth::tests::session_auth_hash_is_an_hmac_not_the_hash ... ok
+test server::community::seeds::tests::seeded_proposals_fit_the_limits ... ok
+test server::community::changelog::tests::the_real_changelog_parses ... ok
+test server::community::seeds::tests::seeded_surveys_pass_validation ... ok
+test server::community::seeds::tests::seeded_texts_are_valid_and_use_the_right_words ... ok
+test server::community::surveys::tests::an_unanswered_prompt_comes_back_within_the_week ... ok
+test server::community::surveys::tests::context_wins_over_age ... ok
+test server::community::surveys::tests::expired_undeliverable_and_closed_prompts_are_skipped ... ok
+test server::community::surveys::tests::oldest_pending_without_context ... ok
+test server::community::surveys::tests::patch_window_and_question ... ok
+test server::community::surveys::tests::weekly_cap_counts_answered_and_dismissed ... ok
+test server::community::tests::wording_hash_is_hex_sha256_and_stable ... ok
+test server::config::tests::admin_emails_are_normalised ... ok
+test server::config::tests::admin_requires_flag_and_current_listing ... ok
+test server::config::tests::claude_md_env_table_matches ... ok
+test server::config::tests::dev_detection ... ok
+test server::config::tests::dev_run_needs_nothing ... ok
+test server::config::tests::e2e_settings_in_production_warn_but_start ... ok
+test server::config::tests::effective_admin_is_promoted_or_listed_flag ... ok
+test server::config::tests::every_error_is_reported_at_once ... ok
+test server::config::tests::gate_can_be_turned_off_only_in_dev ... ok
+test server::config::tests::gate_is_on_outside_dev_whatever_the_variable_says ... ok
+test server::config::tests::match_cache_retention_is_bounded ... ok
+test server::config::tests::misspelt_names_warn ... ok
+test server::config::tests::placeholder_secret_is_refused_outside_dev ... ok
+test server::config::tests::production_without_secret_fails ... ok
+test server::config::tests::secrets_are_not_in_debug_output ... ok
+test server::config::tests::support_url_must_be_plain_https ... ok
+test server::config::tests::the_table_lists_what_is_read ... ok
+test server::config::tests::typos_are_errors_in_dev_too ... ok
+test server::config::tests::values_are_parsed ... ok
+test server::data_dragon::cache_tests::cache_json_round_trips ... ok
+test server::data_dragon::cache_tests::champion_json_parses_into_a_snapshot ... ok
+test server::data_dragon::cache_tests::empty_champion_json_is_an_error ... ok
+test server::data_dragon::tests::stripped_display_names_resolve ... ok
+test server::data_dragon::tests::test_normalize_champion_name ... ok
+test server::attachments::tests::large_pictures_are_scaled_under_the_cap ... ok
+test server::bug_report_export::tests::writes_to_path ... ok
+test server::db::tests::cached_item_undo_rows_are_not_recalls ... ok
+test server::db::tests::dedup_filters_matching_open_items ... ok
+test server::db::tests::empty_improvements_returns_zero ... ok
+test server::db::tests::bug_report_create_and_list_round_trip ... ok
+test server::db::tests::strip_draft_prefix_without_prefix_is_identity ... ok
+test server::db::tests::strip_team_prefix_with_prefix ... ok
+test server::db::tests::bug_report_rejects_empty_description ... ok
+test server::db::tests::strip_user_prefix_with_prefix ... ok
+test server::db::tests::strip_user_prefix_without_prefix ... ok
+test server::db::tests::test_aggregate_champion_performance ... ok
+test server::db::tests::test_aggregate_champion_performance_empty ... ok
+test server::db::tests::test_champion_performance_sorted_by_match_games ... ok
+test server::db::tests::test_compute_pool_gaps_balanced ... ok
+test server::db::tests::test_compute_pool_gaps_dominant_class ... ok
+test server::db::tests::test_compute_pool_gaps_missing_class_opponent ... ok
+test server::db::tests::test_dashboard_summary_assembly ... ok
+test server::db::tests::test_dashboard_summary_empty_is_default ... ok
+test server::db::tests::test_filter_win_condition_stats_empty_input ... ok
+test server::db::tests::test_filter_win_condition_stats_matching_opponent ... ok
+test server::db::tests::test_get_solo_matches_empty ... ignored, requires SurrealDB instance
+test server::db::tests::test_get_solo_matches_queue_filter ... ignored, requires SurrealDB instance
+test server::db::tests::test_store_and_get_ranked_snapshot ... ignored, requires SurrealDB instance
+test server::db::tests::test_filter_win_condition_stats_no_matching_opponent ... ok
+test server::graph::evidence::tests::matchups_pair_same_positions_across_sides ... ok
+test server::graph::evidence::tests::pairs_count_games_played_together ... ok
+test server::graph::fit::tests::bans_and_complete_drafts_have_no_target ... ok
+test server::graph::fit::tests::a_team_note_raises_the_pair_and_shows_its_author ... ok
+test server::graph::fit::tests::counter_notes_point_the_right_way ... ok
+test server::graph::fit::tests::enemy_steps_rank_from_their_side_without_pools ... ok
+test server::graph::fit::tests::every_point_has_a_reason ... ok
+test server::graph::fit::tests::match_evidence_needs_a_sample_and_a_relation ... ok
+test server::graph::fit::tests::one_link_early_in_a_draft_does_not_fill_a_part ... ok
+test server::graph::fit::tests::pool_comfort_and_absence_are_reasons ... ok
+test server::graph::fit::tests::ranking_is_deterministic ... ok
+test server::db::tests::bug_report_rejects_invalid_category ... ok
+test server::graph::fit::tests::ranking_the_whole_table_is_fast ... ok
+test server::graph::fit::tests::ranks_open_roles_and_excludes_taken_champions ... ok
+test server::graph::fit::tests::scouted_champions_count_as_counter_evidence ... ok
+test server::graph::fit::tests::trimmed_reasons_shrink_the_payload ... ok
+test server::graph::rules::tests::counters_are_directional ... ok
+test server::graph::rules::tests::each_rule_has_a_pair_it_explains ... ok
+test server::graph::rules::tests::pair_relations_cover_both_orders_from_the_shipped_defaults ... ok
+test server::graph::rules::tests::rule_set_is_sized_and_unique ... ok
+test server::graph::traits::tests::every_known_champion_has_a_default_row ... ok
+test server::graph::traits::tests::parser_rejects_values_outside_the_vocabulary ... ok
+test server::graph::traits::tests::shipped_defaults_parse_and_validate ... ok
+test server::graph::traits::tests::sync_plan_never_touches_maintainer_rows ... ok
+test server::graph::traits::tests::table_resolves_ids_and_display_names ... ok
+test server::images::tests::champion_ids_are_alphanumeric ... ok
+test server::images::tests::etags_change_with_the_patch ... ok
+test server::images::tests::item_ids_are_short_digit_strings ... ok
+test server::images::tests::simultaneous_misses_share_one_download ... ok
+test server::images::tests::unknown_keys_are_not_found_without_a_fetch ... ok
+test server::images::tests::upstream_urls_are_data_dragon_only ... ok
+test server::inflight::tests::a_request_stays_registered_until_its_body_is_sent ... ok
+test server::inflight::tests::share_tokens_are_redacted_from_logged_paths ... ok
+test server::inflight::tests::slow_requests_are_reported_once ... ok
+test server::inflight::tests::the_ci_stall_check_matches_the_watchdog_line ... ok
+test server::inflight::tests::the_invariant_lock_holder_is_named ... ok
+test server::password::tests::codes_are_long_random_and_readable ... ok
+test server::password::tests::hashes_compare_exactly ... ok
+test server::password::tests::new_passwords_follow_the_registration_rule ... ok
+test server::password::tests::the_hash_ignores_case_spaces_and_dashes ... ok
+test server::password::tests::the_tombstone_is_excluded_by_its_id ... ok
+test server::rate_limit::tests::bucket_allows_burst_then_limits_then_refills ... ok
+test server::rate_limit::tests::check_does_not_consume ... ok
+test server::rate_limit::tests::cooldown_blocks_until_period_passes ... ok
+test server::graph::fit::tests::ties_break_by_pool_comfort_then_playstyle_then_name ... ok
+test server::rate_limit::tests::message_mentions_wait ... ok
+test server::rate_limit::tests::multiplier_scales_capacity ... ok
+test server::rate_limit::tests::purge_drops_only_entries_that_no_longer_limit ... ok
+test server::rate_limit::tests::riot_budget_has_a_short_and_a_long_window ... ok
+test server::rate_limit::tests::riot_budget_headroom_is_capped_at_the_burst ... ok
+test server::review_together::tests::a_revealed_state_serializes_the_off_plan_group_without_authors ... ok
+test server::graph::fit::tests::fuzzed_drafts_stay_bounded_explained_deterministic_and_scaled ... ok
+test server::db::tests::reimport_limit_applies_after_the_filter ... ok
+test server::review_together::tests::a_series_game_gets_its_number_and_the_series_on_the_review ... ok
+test server::review_together::tests::account_deletion_export_and_team_deletion_cover_sessions ... ok
+test server::review_together::tests::anonymous_cards_carry_no_author_for_anyone_the_author_included ... ok
+test server::review_together::tests::before_the_reveal_each_member_sees_only_their_own_cards ... ok
+test server::review_together::tests::caps_passes_and_own_cards_only ... ok
+test server::review_together::tests::deleting_the_match_keeps_sessions_without_a_link ... ok
+test server::review_together::tests::facilitation_timed_round_and_take_over ... ok
+test server::review_together::tests::merge_keeps_every_card_and_unmerge_restores ... ok
+test server::review_together::tests::presence_expires_after_ten_seconds_and_is_purged ... ok
+test server::review_together::tests::opening_is_idempotent_and_checks_the_game ... ok
+test server::review_together::tests::owner_check_takes_current_members_only ... ok
+test server::review_together::tests::other_teams_cannot_reach_a_session ... ok
+test server::riot::tests::a_spent_budget_fails_fast_with_busy ... ok
+test server::riot::tests::account_region_mapping ... ok
+test server::riot::tests::an_unconfigured_client_reports_not_configured ... ok
+test server::riot::tests::conversion_keeps_positions_where_riot_has_them ... ok
+test server::riot::tests::conversion_keeps_purchases_with_buyer_item_and_team ... ok
+test server::riot::tests::conversion_skips_other_events_and_marks_first_blood ... ok
+test server::riot::tests::converted_purchases_give_inferred_recalls ... ok
+test server::riot::tests::match_ids_name_their_platform ... ok
+test server::riot::tests::only_missing_games_are_permanent_failures ... ok
+test server::riot::tests::platform_prefers_the_first_region_that_is_set ... ok
+test server::riot::tests::platform_route_from_str_all_regions ... ok
+test server::riot::tests::test_classify_event_types ... ok
+test server::riot::tests::test_compute_performance_stats ... ok
+test server::sand_table::tests::alive_is_estimated_from_kills ... ok
+test server::sand_table::tests::events_are_converted_in_time_order ... ok
+test server::sand_table::tests::frames_carry_position_economy_and_level ... ok
+test server::sand_table::tests::malformed_documents_are_rejected ... ok
+test server::sand_table::tests::oversized_documents_are_rejected ... ok
+test server::sand_table::tests::reads_match_and_participants ... ok
+test server::sand_table::tests::respawn_table_is_clamped ... ok
+test server::sand_table::tests::unknown_events_are_counted_not_fatal ... ok
+test server::sand_table::tests::wrong_types_are_skipped_not_fatal ... ok
+test server::ui_icons::tests::a_good_upstream_body_is_fetched_once_and_cached ... ok
+test server::ui_icons::tests::allow_list_is_complete_and_unique ... ok
+test server::ui_icons::tests::committed_copies_are_not_in_the_static_site_root ... ok
+test server::ui_icons::tests::committed_svgs_are_sanitised ... ok
+test server::ui_icons::tests::etag_answers_304 ... ok
+test server::ui_icons::tests::failed_upstream_serves_the_committed_copy ... ok
+test server::ui_icons::tests::unknown_and_traversal_shaped_names_are_refused ... ok
+test server::ui_icons::tests::unknown_pairs_are_404_without_a_fetch ... ok
+test server::ui_icons::tests::upstream_urls_are_pinned_constants ... ok
+test server::review_together::tests::the_quiet_nudge_needs_three_closed_sessions_and_is_a_count ... ok
+test server::review_together::tests::the_reveal_happens_at_read_time_and_locks_the_cards ... ok
+test server::review_together::tests::votes_accepts_owners_and_close_write_a_review_that_resaves_clean ... ok
+
+test result: ok. 530 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 7.52s
+
+=== DB integration tests ===
+   Compiling lol_team_companion v0.1.0 (/home/runner/work/lol_team_companion/lol_team_companion)
+error[E0308]: mismatched types
+   --> tests/integration/team_invites.rs:620:6
+    |
+620 |     (db, lead, team, mo)
+    |      ^^ expected `Surreal<Db>`, found `Arc<Surreal<Db>>`
+    |
+    = note: expected struct `Surreal<_>`
+               found struct `Arc<Surreal<_>>`
+
+For more information about this error, try `rustc --explain E0308`.
+error: could not compile `lol_team_companion` (test "integration") due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
 ```
