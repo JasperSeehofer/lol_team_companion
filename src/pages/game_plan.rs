@@ -692,6 +692,8 @@ pub fn GamePlanPage() -> impl IntoView {
             crate::pages::navigate::redirect_to_login();
         }
     });
+    // M160 solo mode: without a team the page shows NoTeamState instead.
+    let has_team = crate::components::team_gate::has_team_resource();
 
     let toast = use_context::<ToastContext>().expect("ToastProvider");
     let query = leptos_router::hooks::use_query_map();
@@ -1005,9 +1007,10 @@ pub fn GamePlanPage() -> impl IntoView {
                     plans.refetch();
                     toast.push.run(Toast::success("Game plan deleted"));
                 }
-                Err(e) => toast
-                    .push
-                    .run(Toast::error(format!("Could not delete: {e}"))),
+                Err(e) => toast.push.run(Toast::error(format!(
+                    "Could not delete: {}",
+                    crate::models::utils::error_text(&e)
+                ))),
             }
         });
     });
@@ -1022,6 +1025,13 @@ pub fn GamePlanPage() -> impl IntoView {
     };
 
     view! {
+        <crate::components::team_gate::TeamGate
+            has_team=has_team
+            page="Game plan"
+            feedback_label="Game plan"
+            no_team_title="Game plans belong to a team"
+            no_team_message="A game plan is written for your team's starting five. Create a team or ask to join one; your team's plans will appear here."
+        >
         <PageShell density=Density::Compact attr:data-feedback-label="Game plan">
             <PageHeader
                 title=title
@@ -1116,6 +1126,7 @@ pub fn GamePlanPage() -> impl IntoView {
                 </div>
             </div>
         </PageShell>
+        </crate::components::team_gate::TeamGate>
     }
 }
 
@@ -1448,9 +1459,10 @@ fn ChecklistSection(ed: PlanEd) -> impl IntoView {
             let json = serde_json::to_string(&checked.get_untracked()).unwrap_or_default();
             leptos::task::spawn_local(async move {
                 if let Err(e) = update_checklist(iid, json).await {
-                    toast
-                        .push
-                        .run(Toast::error(format!("Could not save the tick: {e}")));
+                    toast.push.run(Toast::error(format!(
+                        "Could not save the tick: {}",
+                        crate::models::utils::error_text(&e)
+                    )));
                 }
             });
         }
@@ -1484,7 +1496,10 @@ fn ChecklistSection(ed: PlanEd) -> impl IntoView {
                     instance.set(Some(id));
                     toast.push.run(Toast::success("Checklist saved"));
                 }
-                Err(e) => toast.push.run(Toast::error(format!("Could not save: {e}"))),
+                Err(e) => toast.push.run(Toast::error(format!(
+                    "Could not save: {}",
+                    crate::models::utils::error_text(&e)
+                ))),
             }
         });
     });
@@ -1500,7 +1515,10 @@ fn ChecklistSection(ed: PlanEd) -> impl IntoView {
                     templates.refetch();
                     toast.push.run(Toast::success("Saved as a template"));
                 }
-                Err(e) => toast.push.run(Toast::error(format!("Could not save: {e}"))),
+                Err(e) => toast.push.run(Toast::error(format!(
+                    "Could not save: {}",
+                    crate::models::utils::error_text(&e)
+                ))),
             }
         });
     });
@@ -1708,9 +1726,10 @@ fn ReviewSection(ed: PlanEd) -> impl IntoView {
                 }
                 Err(e) => {
                     busy.set(false);
-                    toast
-                        .push
-                        .run(Toast::error(format!("Could not start the review: {e}")));
+                    toast.push.run(Toast::error(format!(
+                        "Could not start the review: {}",
+                        crate::models::utils::error_text(&e)
+                    )));
                 }
             }
         });

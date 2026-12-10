@@ -202,12 +202,16 @@ pub async fn checklist_facts(db: &Surreal<Db>, user_id: &str) -> DbResult<Checkl
         .query(
             "LET $t = type::record('team', $tk); \
              SELECT VALUE role FROM team_member WHERE team = $t AND roster_type = 'starter'; \
-             SELECT count() AS n FROM join_request WHERE team = $t AND status = 'pending' GROUP ALL;",
+             SELECT count() AS n FROM join_request WHERE team = $t AND status = 'pending' GROUP ALL; \
+             SELECT VALUE region FROM $t;",
         )
         .bind(("tk", record_key(&team_id, "team")))
         .await?;
     let roles: Vec<String> = r.take(1).unwrap_or_default();
     let pending: Option<Count> = r.take(2).unwrap_or_default();
+    let region: Vec<String> = r.take(3).unwrap_or_default();
+    let viewer_leads = db::is_team_leader(db, user_id, &team_id).await?;
+    let viewer_manages = viewer_leads || db::is_team_leader_or_coach(db, user_id, &team_id).await?;
     let mut positions: Vec<&str> = roles
         .iter()
         .map(String::as_str)
@@ -224,6 +228,9 @@ pub async fn checklist_facts(db: &Surreal<Db>, user_id: &str) -> DbResult<Checkl
         reviews: counts.reviews,
         members: counts.members,
         pending_requests: pending.map(|c| c.n.max(0) as usize).unwrap_or(0),
+        team_region: region.into_iter().next().filter(|r| !r.is_empty()),
+        viewer_leads,
+        viewer_manages,
     })
 }
 
@@ -424,6 +431,7 @@ pub async fn nudge_facts(
     }
 
     let (_, created) = account(db, user_id).await?;
+    let viewer_manages = db::is_team_leader_or_coach(db, user_id, team_id).await?;
     Ok(NudgeFacts {
         now,
         last_write: last_write(db, user_id, Some(team_id)).await?,
@@ -433,6 +441,7 @@ pub async fn nudge_facts(
         old_open_items: old.map(|c| c.n.max(0) as usize).unwrap_or(0),
         draft_without_plan,
         dossier_without_draft,
+        viewer_manages,
     })
 }
 
@@ -473,7 +482,7 @@ pub async fn home_guide(
     let items = checklist(&facts);
     let start_href = next_step(&items)
         .and_then(|i| items[i].href.clone())
-        .unwrap_or_else(|| "/team/roster".to_string());
+        .unwrap_or_else(|| "/team/dashboard".to_string());
     let welcome = welcome_due(enabled, &rows, created, now).then(|| Welcome {
         username: username.to_string(),
         team_name: facts.team_name.clone(),

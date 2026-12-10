@@ -1,0 +1,70 @@
+{
+  "id": "m160-r1-team-companion-honesty-and-first-ten-minutes",
+  "title": "Team Companion: solo mode, founder order, coach rights, honest errors (R1)",
+  "date": "2026-12-08",
+  "mission": "M160",
+  "status": "open",
+  "summary": "Items 1-8 of M160 are on the branch with CI green on all five jobs, Playwright included (227 of 227; run 47958674648 on 627d938). The final tip's own run is in REPORT-R1c.md.\n- Solo players see only their own hub and a 'Find or create a team' link. The draft, plan and review pages say a team is needed instead of failing.\n- The checklist asks a founder to invite before filling the starting five. An invited player lands in their open starter slot, and the leader and coaches get a notice with Undo.\n- One team page (/team/roster redirects to it).\n- Coaches can place players and answer join requests, but cannot touch the leader, other coaches, team info, kicks or leadership.\n- Nudges go only to the roles they are for.\n- No developer text in error messages, and failed loads say so with Retry.\n- Dead server functions are deleted, and opponent players get notes.\n- CHANGELOG entries are done. Before and after frame strips are captured, and the atelier verdict is FIX on polish (listed in REPORT-R1c).\nItem 9 (tree meta) failed CI again and moved to R2 with item 10 (lesson pipeline).\nR1b's 'outside outage' was really ubuntu-latest breaking Playwright. Merging main brought M149's 24.04 pin, which fixed it.",
+  "questions": [
+    {
+      "text": "Merge M160 (items 1-8) into main once the fresh verifier passes? CI is green; deploy stays a separate card.",
+      "kind": "merge",
+      "chips": [
+        {
+          "label": "Yes, merge",
+          "consequence": "Items 1-8 land on main; deploy follows through 82-release.sh behind its own card."
+        },
+        {
+          "label": "Not yet",
+          "consequence": "The branch waits; R2 takes the atelier polish list, then items 9 and 10."
+        }
+      ],
+      "recommend": "Yes, merge. CI is fully green and the atelier's FIX is polish that can follow in R2."
+    },
+    {
+      "text": "Coaches can now answer join requests too. That goes one step past 'Coaches too' (invite and place), and it means coaches see a requester's username. Keep it?",
+      "kind": "ruling",
+      "chips": [
+        {
+          "label": "Keep",
+          "consequence": "A coach who can place can also admit; requests and their notifications show to leader and coaches."
+        },
+        {
+          "label": "Leader only",
+          "consequence": "R2 moves get_pending_requests and handle_join_request back to the leader; coaches keep placing."
+        }
+      ],
+      "recommend": "Keep. A coach who places players needs to admit them, and the dashboard already shows the roster to coaches."
+    },
+    {
+      "text": "Coaches cannot make or unmake coaches; only the leader can (as built). Agree?",
+      "kind": "ruling",
+      "chips": [
+        {
+          "label": "Leader only",
+          "consequence": "As built: no 'Make coach' for coaches, and coaches' rows are not editable by other coaches."
+        },
+        {
+          "label": "Coaches too",
+          "consequence": "R2 lets coaches make and unmake coaches; the leader's place stays protected."
+        }
+      ],
+      "recommend": "Leader only. It keeps who runs the team in the leader's hands."
+    },
+    {
+      "text": "For R2's draft rail: show only the viewer's OWN personal learnings for that champion and matchup, labelled 'Only you see this', and change the learnings banner to say so? (This settles open question P7: the 'never on team pages' banner vs MISSION's 'feed the draft'.)",
+      "kind": "ruling",
+      "chips": [
+        {
+          "label": "Viewer's own only",
+          "consequence": "R2 builds the rail section and the banner amendment; nobody ever sees another member's learnings, a coach included."
+        },
+        {
+          "label": "Not in the rail",
+          "consequence": "Learnings stay off the draft page; only the explicit 'Promote to pool note' copy reaches the team."
+        }
+      ],
+      "recommend": "Viewer's own only. It keeps the privacy promise and still puts your lessons where you draft."
+    }
+  ]
+}

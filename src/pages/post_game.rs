@@ -4,9 +4,9 @@
 
 use crate::components::ui::{
     Badge, Button, ButtonSize, ButtonVariant, Callout, CalloutTone, ConfirmDialog, ConfirmTone,
-    Density, EmptySize, EmptyState, Field, GameResult, GlyphSize, PageHeader, PageShell,
-    ResultGlyph, Role, RoleLabel, SectionHeader, Segment, SegmentedControl, Select, SelectOption,
-    Skeleton, SkeletonGroup, SkeletonShape, TextField, Toast, ToastContext,
+    Density, EmptySize, EmptyState, Field, GameResult, GlyphSize, LoadFailed, PageHeader,
+    PageShell, ResultGlyph, Role, RoleLabel, SectionHeader, Segment, SegmentedControl, Select,
+    SelectOption, Skeleton, SkeletonGroup, SkeletonShape, TextField, Toast, ToastContext,
 };
 use crate::models::draft::Draft;
 use crate::models::game_plan::{GamePlan, PostGameLearning};
@@ -653,6 +653,8 @@ pub fn PostGamePage() -> impl IntoView {
             crate::pages::navigate::redirect_to_login();
         }
     });
+    // M160 solo mode: without a team the page shows NoTeamState instead.
+    let has_team = crate::components::team_gate::has_team_resource();
 
     let toast = use_context::<ToastContext>().expect("ToastProvider");
     let query = leptos_router::hooks::use_query_map();
@@ -934,9 +936,10 @@ pub fn PostGamePage() -> impl IntoView {
                     saved.set(Some(sent));
                     created_items.set((n > 0).then_some(n));
                 }
-                Err(e) => toast
-                    .push
-                    .run(Toast::error(format!("Could not save the review: {e}"))),
+                Err(e) => toast.push.run(Toast::error(format!(
+                    "Could not save the review: {}",
+                    crate::models::utils::error_text(&e)
+                ))),
             }
         });
     });
@@ -967,9 +970,10 @@ pub fn PostGamePage() -> impl IntoView {
                     reviews.refetch();
                     toast.push.run(Toast::success("Review deleted"));
                 }
-                Err(e) => toast
-                    .push
-                    .run(Toast::error(format!("Could not delete: {e}"))),
+                Err(e) => toast.push.run(Toast::error(format!(
+                    "Could not delete: {}",
+                    crate::models::utils::error_text(&e)
+                ))),
             }
         });
     });
@@ -989,6 +993,13 @@ pub fn PostGamePage() -> impl IntoView {
     };
 
     view! {
+        <crate::components::team_gate::TeamGate
+            has_team=has_team
+            page="Reviews"
+            feedback_label="Post game"
+            no_team_title="Reviews belong to a team"
+            no_team_message="A review looks back on a game your team played, with its draft and plan. Create a team or ask to join one; your team's reviews will appear here."
+        >
         <PageShell density=Density::Compact attr:data-feedback-label="Post game">
             <PageHeader
                 title=move || if ed.id.get().is_some() { "Review".to_string() } else { "New review".to_string() }
@@ -1064,7 +1075,7 @@ pub fn PostGamePage() -> impl IntoView {
                         <SectionHeader title="Reviews" id="reviews-heading" />
                         <Suspense fallback=|| view! { <SkeletonGroup label="Loading reviews"><Skeleton shape=SkeletonShape::Line lines=3 /></SkeletonGroup> }>
                             {move || reviews.get().map(|r| match r {
-                                Err(_) => view! { <Callout tone=CalloutTone::Danger>"The reviews did not load."</Callout> }.into_any(),
+                                Err(_) => view! { <LoadFailed what="The reviews" on_retry=Callback::new(move |_| reviews.refetch()) /> }.into_any(),
                                 Ok(list) if list.is_empty() => view! {
                                     <EmptyState size=EmptySize::Compact message="Reviews your team writes after games are listed here. Write one on the right, or start one from a game plan." />
                                 }.into_any(),
@@ -1153,6 +1164,7 @@ pub fn PostGamePage() -> impl IntoView {
                 </div>
             </div>
         </PageShell>
+        </crate::components::team_gate::TeamGate>
     }
 }
 
@@ -1470,7 +1482,7 @@ fn OutcomeSection(ed: ReviewEd) -> impl IntoView {
                     status.set(Some(format!("Found {word} with one of the draft's picks in your recent games.")));
                 }
                 Ok(None) => status.set(Some("No recent game of yours matches the draft's picks (or no Riot account is linked). Set the result yourself.".into())),
-                Err(e) => status.set(Some(format!("The lookup failed: {e}. Set the result yourself."))),
+                Err(e) => status.set(Some(format!("The lookup failed: {}. Set the result yourself.", crate::models::utils::error_text(&e)))),
             }
             fetching.set(false);
         });
@@ -1597,7 +1609,7 @@ fn LinkedPlan(plan_id: String) -> impl IntoView {
                     }.into_any()
                 }
                 Ok(None) => view! { <p class="text-label text-muted">"The linked plan no longer exists."</p> }.into_any(),
-                Err(_) => view! { <p class="text-label text-muted">"The linked plan did not load."</p> }.into_any(),
+                Err(_) => view! { <LoadFailed what="The linked plan" on_retry=Callback::new(move |_| plan.refetch()) /> }.into_any(),
             })}
         </Suspense>
     }

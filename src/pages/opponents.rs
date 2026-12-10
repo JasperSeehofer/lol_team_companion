@@ -3,11 +3,11 @@
 //! surveyed; the detail holds the players by role, scouting notes and the
 //! Riot intel refresh. Images come only from `/img/...`.
 
-use crate::components::ui::{ctrl_enter_submits, enter_submits};
+use crate::components::ui::{ctrl_enter_submits, enter_submits, use_save_state};
 use crate::components::ui::{
-    AvatarSize, Button, ButtonSize, ButtonVariant, Callout, CalloutTone, ChampionAvatar,
-    ConfirmDialog, ConfirmTone, Density, Dialog, EmptySize, EmptyState, Field, HeadingLevel,
-    NoTeamState, PageHeader, PageShell, Role, RoleLabel, SectionHeader, Skeleton, SkeletonGroup,
+    AvatarSize, Button, ButtonSize, ButtonVariant, ChampionAvatar, ConfirmDialog, ConfirmTone,
+    Density, Dialog, EmptySize, EmptyState, Field, HeadingLevel, LoadFailed, NoTeamState,
+    PageHeader, PageShell, Role, RoleLabel, SaveStatus, SectionHeader, Skeleton, SkeletonGroup,
     SkeletonShape, TextField, Toast, ToastContext,
 };
 use crate::models::opponent::{is_stale, Opponent, OpponentPlayer};
@@ -116,7 +116,15 @@ pub async fn save_player(
     riot_summoner_name: String,
     notes: String,
 ) -> Result<(), ServerFnError> {
+    use crate::server::db::DbError;
     use crate::server::{authz, db};
+
+    // Validate notes length on the server (client also enforces 1000 via maxlength)
+    if notes.chars().count() > 1000 {
+        return Err(ServerFnError::ServerError(
+            DbError::Invalid("Notes are at most 1000 characters.".into()).to_string(),
+        ));
+    }
 
     let ctx = authz::authed().await?;
     let team_id = ctx.require_team().await?;
@@ -142,61 +150,6 @@ pub async fn remove_player(id: String) -> Result<(), ServerFnError> {
     db::delete_opponent_player(&ctx.db, &team_id, &id)
         .await
         .map_err(authz::server_err)
-}
-
-#[server]
-pub async fn fetch_champions(
-    player_id: String,
-    summoner_name: String,
-) -> Result<Vec<String>, ServerFnError> {
-    use crate::server::{authz, db, rate_limit::Bucket, riot};
-
-    let ctx = authz::authed().await?;
-    let team_id = ctx.require_team().await?;
-    // Check ownership before spending Riot API quota.
-    db::ensure_team_opponent_player(&ctx.db, &team_id, &player_id)
-        .await
-        .map_err(authz::server_err)?;
-
-    let riot_client = authz::riot()?;
-    if !riot_client.is_configured() {
-        return Err(ServerFnError::new("No Riot API key configured"));
-    }
-
-    // Parse summoner name: "Name#Tag" format
-    let parts: Vec<&str> = summoner_name.split('#').collect();
-    if parts.len() != 2 {
-        return Err(ServerFnError::new(
-            "Summoner name must be in Name#Tag format",
-        ));
-    }
-    authz::rate_limit(Bucket::Riot).await?;
-    // Account lookup + match list + 20 matches.
-    riot_client
-        .ensure_headroom(2 + 20)
-        .map_err(authz::server_err)?;
-
-    // Opponents are looked up on the team's server.
-    let team_region = db::get_team_region(&ctx.db, &team_id)
-        .await
-        .map_err(authz::server_err)?;
-    let platform = riot::platform_for(&[team_region.as_deref()]);
-    let puuid = riot_client
-        .get_puuid(parts[0], parts[1], platform)
-        .await
-        .map_err(authz::server_err)?;
-
-    let champions = riot_client
-        .fetch_player_champions(&puuid, 20, platform)
-        .await
-        .map_err(authz::server_err)?;
-
-    // Update the player record with champions
-    db::update_opponent_player_champions(&ctx.db, &team_id, &player_id, champions.clone())
-        .await
-        .map_err(authz::server_err)?;
-
-    Ok(champions)
 }
 
 /// Create an opponent with an initial set of players in a single server call.
@@ -511,7 +464,7 @@ pub fn OpponentsPage() -> impl IntoView {
                             <SectionHeader title="Dossiers" id="dossiers-heading" />
                             <Suspense fallback=|| view! { <SkeletonGroup label="Loading opponents"><Skeleton shape=SkeletonShape::Line lines=4 /></SkeletonGroup> }>
                                 {move || dossiers.get().map(|r| match r {
-                                    Err(_) => view! { <Callout tone=CalloutTone::Danger>"The opponents did not load."</Callout> }.into_any(),
+                                    Err(_) => view! { <LoadFailed what="The opponents" on_retry=Callback::new(move |_| dossiers.refetch()) /> }.into_any(),
                                     Ok(list) if list.is_empty() => {
                                         if matches!(has_team.get(), Some(false)) {
                                             view! { <NoTeamState /> }.into_any()
@@ -567,7 +520,7 @@ pub fn OpponentsPage() -> impl IntoView {
                                             message="Choose an opponent from the list, or add a new one. A dossier shows each player's role, recent champions and mastery, with the date it was last surveyed."
                                         />
                                     }.into_any(),
-                                    Err(_) => view! { <Callout tone=CalloutTone::Danger>"The dossier did not load."</Callout> }.into_any(),
+                                    Err(_) => view! { <LoadFailed what="The dossier" on_retry=Callback::new(move |_| detail.refetch()) /> }.into_any(),
                                 })}
                             </Suspense>
                         </div>
@@ -646,9 +599,10 @@ fn NewOpponentDialog(open: RwSignal<bool>, on_created: Callback<String>) -> impl
                 }
                 Err(e) => {
                     saving.set(false);
-                    toast
-                        .push
-                        .run(Toast::error(format!("Could not add the opponent: {e}")));
+                    toast.push.run(Toast::error(format!(
+                        "Could not add the opponent: {}",
+                        crate::models::utils::error_text(&e)
+                    )));
                 }
             }
         });
@@ -710,7 +664,10 @@ fn OpponentDetail(
                     on_changed.run(());
                     toast.push.run(Toast::success("Dossier saved"));
                 }
-                Err(e) => toast.push.run(Toast::error(format!("Could not save: {e}"))),
+                Err(e) => toast.push.run(Toast::error(format!(
+                    "Could not save: {}",
+                    crate::models::utils::error_text(&e)
+                ))),
             }
         });
     });
@@ -722,9 +679,10 @@ fn OpponentDetail(
                     on_deleted.run(());
                     toast.push.run(Toast::success("Opponent deleted"));
                 }
-                Err(e) => toast
-                    .push
-                    .run(Toast::error(format!("Could not delete: {e}"))),
+                Err(e) => toast.push.run(Toast::error(format!(
+                    "Could not delete: {}",
+                    crate::models::utils::error_text(&e)
+                ))),
             }
         });
     });
@@ -753,7 +711,7 @@ fn OpponentDetail(
             for (pid, rid) in list {
                 match fetch_player_intel_fn(pid, rid).await {
                     Ok(()) => ok += 1,
-                    Err(e) => last_err = Some(e.to_string()),
+                    Err(e) => last_err = Some(crate::models::utils::error_text(&e)),
                 }
             }
             refreshing.set(false);
@@ -867,7 +825,10 @@ fn EmptyRole(
                         .push
                         .run(Toast::success(format!("{label} player added")));
                 }
-                Err(e) => toast.push.run(Toast::error(format!("Could not add: {e}"))),
+                Err(e) => toast.push.run(Toast::error(format!(
+                    "Could not add: {}",
+                    crate::models::utils::error_text(&e)
+                ))),
             }
         });
     });
@@ -890,10 +851,14 @@ fn PlayerRow(player: OpponentPlayer, on_changed: Callback<()>) -> impl IntoView 
     let riot_id = RwSignal::new(player.riot_summoner_name.clone().unwrap_or_default());
     let pname = StoredValue::new(player.name.clone());
     let prole = StoredValue::new(player.role.clone());
-    let pnotes = StoredValue::new(player.notes.clone().unwrap_or_default());
+    let pnotes = RwSignal::new(player.notes.clone().unwrap_or_default());
     let fetching = RwSignal::new(false);
     let error = RwSignal::new(None::<String>);
     let confirm = RwSignal::new(false);
+    // Notes field state
+    let notes_expanded = RwSignal::new(false);
+    let notes_field = RwSignal::new(player.notes.clone().unwrap_or_default());
+    let save = use_save_state();
     let intel = player.compute_intel();
     let mastery: std::collections::HashMap<String, i32> = player
         .mastery_data()
@@ -910,6 +875,77 @@ fn PlayerRow(player: OpponentPlayer, on_changed: Callback<()>) -> impl IntoView 
         .riot_summoner_name
         .as_deref()
         .is_some_and(|r| !r.trim().is_empty());
+    // Reactive signal for whether there's a note
+    let has_note = Signal::derive(move || {
+        let n = notes_field.get();
+        !n.trim().is_empty()
+    });
+
+    // Preview text for the collapsed note (truncated to one line)
+    let note_preview = Signal::derive(move || {
+        let n = notes_field.get();
+        if n.trim().is_empty() {
+            String::new()
+        } else {
+            // Truncate at a reasonable length for one line, preserving words if possible
+            let trimmed = n.trim();
+            if trimmed.len() > 60 {
+                if let Some((pos, _)) = trimmed.char_indices().nth(60) {
+                    let mut s = &trimmed[..pos];
+                    // Try to cut at the last space
+                    if let Some(space_pos) = s.rfind(' ') {
+                        s = &s[..space_pos];
+                    }
+                    format!("{s}…")
+                } else {
+                    trimmed.to_string()
+                }
+            } else {
+                trimmed.to_string()
+            }
+        }
+    });
+
+    let save_notes = Callback::new(move |_| {
+        let id = pid.get_value();
+        let name = pname.get_value();
+        let role = prole.get_value();
+        let riot = riot_id.get_untracked();
+        let notes = notes_field.get_untracked();
+        // Skip save if the text equals the current pnotes value
+        if notes == pnotes.get_untracked() {
+            return;
+        }
+        leptos::task::spawn_local(async move {
+            save.saving();
+            match save_player(id.clone(), name, role, riot, notes.clone()).await {
+                Ok(()) => {
+                    save.saved();
+                    // Update the stored value and collapse
+                    pnotes.set(notes);
+                    notes_expanded.set(false);
+                    on_changed.run(());
+                }
+                Err(e) => {
+                    let reason = crate::components::ui::save_failure_reason(&e);
+                    if save.failed(reason.clone()) {
+                        toast
+                            .push
+                            .run(Toast::error(format!("Could not save: {reason}")));
+                    }
+                }
+            }
+        });
+    });
+
+    let toggle_notes = Callback::new(move |_| {
+        let was_expanded = notes_expanded.get_untracked();
+        notes_expanded.set(!was_expanded);
+        if !was_expanded {
+            // When expanding, initialize the field from the stored notes
+            notes_field.set(pnotes.get());
+        }
+    });
 
     let refresh = Callback::new(move |_: ()| {
         let rid = riot_id.get_untracked().trim().to_string();
@@ -927,7 +963,7 @@ fn PlayerRow(player: OpponentPlayer, on_changed: Callback<()>) -> impl IntoView 
                 pname.get_value(),
                 prole.get_value(),
                 rid.clone(),
-                pnotes.get_value(),
+                pnotes.get(),
             )
             .await;
             match fetch_player_intel_fn(id, rid).await {
@@ -935,7 +971,7 @@ fn PlayerRow(player: OpponentPlayer, on_changed: Callback<()>) -> impl IntoView 
                     on_changed.run(());
                     toast.push.run(Toast::success("Player surveyed"));
                 }
-                Err(e) => error.set(Some(e.to_string())),
+                Err(e) => error.set(Some(crate::models::utils::error_text(&e))),
             }
             fetching.set(false);
         });
@@ -948,13 +984,22 @@ fn PlayerRow(player: OpponentPlayer, on_changed: Callback<()>) -> impl IntoView 
                     on_changed.run(());
                     toast.push.run(Toast::success("Player removed"));
                 }
-                Err(e) => toast
-                    .push
-                    .run(Toast::error(format!("Could not remove: {e}"))),
+                Err(e) => toast.push.run(Toast::error(format!(
+                    "Could not remove: {}",
+                    crate::models::utils::error_text(&e)
+                ))),
             }
         });
     });
     let field_id = format!("opp-riot-{}", player.role);
+    // Strip the table prefix from player id for use in DOM ids
+    let player_id_key = player
+        .id
+        .clone()
+        .unwrap_or_default()
+        .strip_prefix("opponent_player:")
+        .unwrap_or(&player.id.clone().unwrap_or_default())
+        .to_string();
     view! {
         <li class="flex flex-col gap-3 border-b border-rule py-4" data-role=player.role.clone()>
             <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -1003,6 +1048,57 @@ fn PlayerRow(player: OpponentPlayer, on_changed: Callback<()>) -> impl IntoView 
                     </p>
                 }
             })}
+            // The note before the Riot ID row, so Remove stays the row's
+            // last control and is not read as part of the note (M160 R1d).
+            <div class="flex flex-col gap-2">
+                {move || {
+                    let expanded = notes_expanded.get();
+                    if expanded {
+                        view! {
+                            <Field id=format!("opp-note-{}", player_id_key) label="Notes on this player">
+                                <TextField
+                                    value=notes_field
+                                    rows=2
+                                    maxlength=1000
+                                    on_blur=save_notes
+                                    on_keydown=ctrl_enter_submits(save_notes)
+                                />
+                            </Field>
+                            <SaveStatus state=save.state />
+                        }
+                        .into_any()
+                    } else {
+                        // One line: the note first (truncated), then its
+                        // button, left-aligned with the fields (M160 R1d).
+                        view! {
+                            <div class="flex min-w-0 items-center gap-3">
+                                {move || {
+                                    let preview = note_preview.get();
+                                    let has_preview = !preview.is_empty();
+                                    has_preview.then(|| view! {
+                                        <span class="min-w-0 truncate text-label text-secondary" data-testid="opp-note-preview">
+                                            {preview}
+                                        </span>
+                                    })
+                                }}
+                                <Button
+                                    variant=ButtonVariant::Quiet
+                                    size=ButtonSize::Touch
+                                    on_click=toggle_notes
+                                    attr:aria-expanded=move || notes_expanded.get().to_string()
+                                >
+                                    {move || if has_note.get() {
+                                        "Edit note"
+                                    } else {
+                                        "Add note"
+                                    }}
+                                </Button>
+                            </div>
+                        }
+                        .into_any()
+                    }
+                }}
+            </div>
             <div class="grid grid-cols-1 items-end gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
                 <Field id=field_id label="Riot ID" error=Signal::derive(move || error.get())>
                     <TextField value=riot_id placeholder="Name#Tag" on_keydown=enter_submits(refresh) />

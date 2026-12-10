@@ -24,9 +24,7 @@ use crate::components::ui::{
     TextField, Th, Toast, ToastContext, Tr, TOURNAMENT_ORDER,
 };
 use crate::components::ui::{SortDir, SortState, SortStatus, SortTh};
-use crate::models::champion::{
-    note_type_label, Champion, ChampionNote, ChampionPoolEntry, ChampionStatSummary,
-};
+use crate::models::champion::{note_type_label, Champion, ChampionNote, ChampionPoolEntry};
 use crate::models::draft::{guess_role_from_tags, BanPriority, Draft, DraftAction};
 use crate::models::opponent::Opponent;
 use crate::models::series::Series;
@@ -372,35 +370,6 @@ pub async fn get_team_pools() -> Result<
             .await
             .unwrap_or_default();
         result.push((member.username.clone(), member.role.clone(), pool));
-    }
-
-    Ok(result)
-}
-
-/// Get per-champion match stats for all team starters.
-/// Returns Vec<(username, Vec<ChampionStatSummary>)>.
-#[server]
-pub async fn get_team_champion_stats(
-) -> Result<Vec<(String, Vec<ChampionStatSummary>)>, ServerFnError> {
-    use crate::server::authz;
-    use crate::server::db;
-
-    let authz::Ctx { db, user } = authz::authed().await?;
-
-    let (_, members) = match db::get_user_team_with_members(&db, &user.id)
-        .await
-        .map_err(authz::server_err)?
-    {
-        Some(t) => t,
-        None => return Ok(Vec::new()),
-    };
-
-    let mut result = Vec::new();
-    for member in members.iter().filter(|m| m.roster_type == "starter") {
-        let stats = db::get_champion_stats_for_user(&db, &member.user_id)
-            .await
-            .unwrap_or_default();
-        result.push((member.username.clone(), stats));
     }
 
     Ok(result)
@@ -1282,6 +1251,8 @@ pub fn DraftPage() -> impl IntoView {
             crate::pages::navigate::redirect_to_login();
         }
     });
+    // M160 solo mode: without a team the page shows NoTeamState instead.
+    let has_team = crate::components::team_gate::has_team_resource();
 
     let ed = Editor::new();
     let champions_resource = Resource::new(|| (), |_| get_champions());
@@ -1549,6 +1520,13 @@ pub fn DraftPage() -> impl IntoView {
     }));
 
     view! {
+        <crate::components::team_gate::TeamGate
+            has_team=has_team
+            page="Draft"
+            feedback_label="Draft"
+            no_team_title="Drafts belong to a team"
+            no_team_message="A draft is saved for your team, against a team you play. Create a team or ask to join one; your team's drafts will appear here."
+        >
         <PageShell density=Density::Compact attr:data-feedback-label="Draft">
             <Suspense fallback=|| view! {
                 <PageHeader title="Draft" eyebrow="Draft" />
@@ -1595,6 +1573,7 @@ pub fn DraftPage() -> impl IntoView {
                 })}
             </Suspense>
         </PageShell>
+        </crate::components::team_gate::TeamGate>
     }
 }
 
@@ -1689,9 +1668,10 @@ fn DraftEditor(
                         .push
                         .run(Toast::success(format!("Deleted \u{201c}{name}\u{201d}")));
                 }
-                Err(e) => toast
-                    .push
-                    .run(Toast::error(format!("Could not delete: {e}"))),
+                Err(e) => toast.push.run(Toast::error(format!(
+                    "Could not delete: {}",
+                    crate::models::utils::error_text(&e)
+                ))),
             }
         });
     });
@@ -2330,7 +2310,7 @@ fn NotesPanel(ed: Editor) -> impl IntoView {
                     <p class="font-display text-heading font-semibold text-primary">{c.clone()}</p>
                     <Suspense fallback=|| view! { <SkeletonGroup label="Loading notes"><Skeleton shape=SkeletonShape::Line lines=3 /></SkeletonGroup> }>
                         {move || notes.get().map(|r| match r {
-                            Err(_) => view! { <Callout tone=CalloutTone::Danger>"The notes did not load."</Callout> }.into_any(),
+                            Err(_) => view! { <LoadFailed what="The notes" on_retry=Callback::new(move |_| notes.refetch()) /> }.into_any(),
                             Ok((pool, matchup)) if pool.is_empty() && matchup.is_empty() => view! {
                                 <EmptyState
                                     size=EmptySize::Compact
@@ -2440,7 +2420,10 @@ fn PlanSection(
                     series_open.set(false);
                     toast.push.run(Toast::success("Series created"));
                 }
-                Err(e) => s_error.set(Some(format!("Could not create the series: {e}"))),
+                Err(e) => s_error.set(Some(format!(
+                    "Could not create the series: {}",
+                    crate::models::utils::error_text(&e)
+                ))),
             }
         });
     });
@@ -2458,9 +2441,10 @@ fn PlanSection(
         leptos::task::spawn_local(async move {
             match persist(snap).await {
                 Ok(id) => go(nav, &format!("/opponents?return_to=draft&draft_id={id}")),
-                Err(e) => toast
-                    .push
-                    .run(Toast::error(format!("Could not save the draft: {e}"))),
+                Err(e) => toast.push.run(Toast::error(format!(
+                    "Could not save the draft: {}",
+                    crate::models::utils::error_text(&e)
+                ))),
             }
         });
     });
@@ -2704,7 +2688,9 @@ fn NextSteps(cx: Ctx) -> impl IntoView {
             match check_draft_has_game_plan(id.clone()).await {
                 Ok(None) => go(nav, &format!("/game-plan?draft_id={id}")),
                 Ok(Some(plan)) => existing.set(Some(plan)),
-                Err(e) => toast.push.run(Toast::error(format!("{e}"))),
+                Err(e) => toast
+                    .push
+                    .run(Toast::error(crate::models::utils::error_text(&e))),
             }
             busy.set(false);
         });
@@ -2927,7 +2913,10 @@ fn BanPriorities() -> impl IntoView {
                     editing.set(false);
                     toast.push.run(Toast::success("Ban priorities saved"));
                 }
-                Err(e) => toast.push.run(Toast::error(format!("Could not save: {e}"))),
+                Err(e) => toast.push.run(Toast::error(format!(
+                    "Could not save: {}",
+                    crate::models::utils::error_text(&e)
+                ))),
             }
         });
     });
@@ -2988,7 +2977,7 @@ fn BanPriorities() -> impl IntoView {
                     <div class="flex flex-col gap-4">
                         <Suspense fallback=|| view! { <SkeletonGroup label="Loading ban priorities"><Skeleton shape=SkeletonShape::Line lines=3 /></SkeletonGroup> }>
                             {move || list.get().map(|r| match r {
-                                Err(_) => view! { <Callout tone=CalloutTone::Danger>"Ban priorities did not load."</Callout> }.into_any(),
+                                Err(_) => view! { <LoadFailed what="Ban priorities" on_retry=Callback::new(move |_| list.refetch()) /> }.into_any(),
                                 Ok(l) if l.is_empty() => view! {
                                     <EmptyState size=EmptySize::Compact message="No ban priorities yet. List the champions your team bans first, with a reason, and they appear here for every draft." />
                                 }.into_any(),
@@ -3043,7 +3032,7 @@ fn Tendencies() -> impl IntoView {
     view! {
         <Suspense fallback=|| view! { <SkeletonGroup label="Loading tendencies"><Skeleton shape=SkeletonShape::Line lines=3 /></SkeletonGroup> }>
             {move || data.get().map(|r| match r {
-                Err(_) => view! { <Callout tone=CalloutTone::Danger>"Tendencies did not load."</Callout> }.into_any(),
+                Err(_) => view! { <LoadFailed what="Tendencies" on_retry=Callback::new(move |_| data.refetch()) /> }.into_any(),
                 Ok(rows) => {
                     // Per champion: total appearances and the most common step.
                     let mut by_champ: HashMap<String, (i32, i32, i32)> = HashMap::new();
@@ -3139,7 +3128,7 @@ fn Outcomes() -> impl IntoView {
     view! {
         <Suspense fallback=|| view! { <SkeletonGroup label="Loading outcomes"><Skeleton shape=SkeletonShape::Line lines=3 /></SkeletonGroup> }>
             {move || data.get().map(|r| match r {
-                Err(_) => view! { <Callout tone=CalloutTone::Danger>"Outcomes did not load."</Callout> }.into_any(),
+                Err(_) => view! { <LoadFailed what="Outcomes" on_retry=Callback::new(move |_| data.refetch()) /> }.into_any(),
                 Ok(d) if d.blue_games + d.red_games == 0 && d.tag_stats.is_empty() && d.first_pick_stats.is_empty() => view! {
                     <EmptyState size=EmptySize::Compact message="Outcomes appear once post-game reviews are linked to drafts: win rates by side, composition and first pick." />
                 }.into_any(),

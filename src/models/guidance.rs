@@ -332,6 +332,13 @@ pub struct ChecklistFacts {
     pub members: usize,
     /// Join requests waiting for the leader (a teammate is on the way).
     pub pending_requests: usize,
+    /// The team's region, named in the leader's done label for step 1 (a
+    /// wrong region is then easy to spot).
+    pub team_region: Option<String>,
+    /// The viewer leads the team (step 1 reads "Created, EUW").
+    pub viewer_leads: bool,
+    /// The viewer leads or coaches the team (step 2 has "Invite a player").
+    pub viewer_manages: bool,
 }
 
 /// One checklist step, ready for `PrepSequence`.
@@ -378,6 +385,38 @@ fn count(n: usize, one: &str, many: &str) -> String {
     }
 }
 
+/// Step 2. The leader or a coach gets the action ("Invite a player" on
+/// the team page); a player gets the same fact with no button.
+fn invite_step(f: &ChecklistFacts, team: bool) -> ChecklistItem {
+    let done = f.members > 1 || f.pending_requests > 0;
+    let detail = if f.members > 1 {
+        format!("{} on the team.", count(f.members, "member", "members"))
+    } else if f.pending_requests > 0 {
+        "A join request is waiting on the team page.".to_string()
+    } else {
+        "The leader or a coach sends an invite link from the team page; players with an account ask to join there."
+            .to_string()
+    };
+    let status = if f.members > 1 {
+        count(f.members, "member", "members")
+    } else {
+        "Request waiting".to_string()
+    };
+    let href = (team && f.viewer_manages).then_some("/team/dashboard#invite");
+    let mut it = item(
+        "Invite a teammate",
+        detail,
+        done,
+        status,
+        href,
+        "Invite a player",
+    );
+    if team && !f.viewer_manages && !done {
+        it.status = "To do".to_string();
+    }
+    it
+}
+
 /// The seven getting-started steps. Each is done only when the records
 /// show it; a user who joins an established team finds the team's steps
 /// ticked already.
@@ -392,10 +431,14 @@ pub fn checklist(f: &ChecklistFacts) -> Vec<ChecklistItem> {
                 None => "Create a team, or use your team's invite link, or find your team and ask to join.".to_string(),
             },
             team,
-            "Done".to_string(),
-            Some("/team/roster"),
+            match (&f.team_region, f.viewer_leads) {
+                (Some(r), true) => format!("Created, {r}"),
+                _ => "Done".to_string(),
+            },
+            Some("/team/dashboard"),
             "Create or join your team",
         ),
+        invite_step(f, team),
         item(
             "Fill the starting five",
             if f.starting_positions >= 5 {
@@ -442,25 +485,6 @@ pub fn checklist(f: &ChecklistFacts) -> Vec<ChecklistItem> {
             count(f.reviews, "review", "reviews"),
             t("/post-game"),
             "Write a review",
-        ),
-        item(
-            "Invite a teammate",
-            if f.members > 1 {
-                format!("{} on the team.", count(f.members, "member", "members"))
-            } else if f.pending_requests > 0 {
-                "A join request is waiting on the team page.".to_string()
-            } else {
-                "The team leader or a coach sends an invite link from the team page. Teammates who already have an account find your team on the roster page, then ask to join."
-                    .to_string()
-            },
-            f.members > 1 || f.pending_requests > 0,
-            if f.members > 1 {
-                count(f.members, "member", "members")
-            } else {
-                "Request waiting".to_string()
-            },
-            t("/team/roster#joining-h"),
-            "How teammates join",
         ),
     ]
 }
@@ -584,6 +608,8 @@ pub struct NudgeFacts {
     pub draft_without_plan: Option<(String, String)>,
     /// (opponent id, name) of a recent dossier without a recent draft.
     pub dossier_without_draft: Option<(String, String)>,
+    /// Whether the viewer is the team leader or a coach (can manage drafts/plans).
+    pub viewer_manages: bool,
 }
 
 /// Whether the user has been away: neither a write nor a visit for
@@ -637,23 +663,33 @@ fn candidate(kind: NudgeKind, f: &NudgeFacts) -> Option<Nudge> {
                 "/action-items".into(),
             )
         }),
-        NudgeKind::DraftWithoutPlan => f.draft_without_plan.as_ref().map(|(id, name)| {
-            n(
-                format!("\u{201c}{name}\u{201d} has no game plan yet."),
-                "Write the game plan",
-                format!("/game-plan?draft_id={id}"),
-            )
-        }),
-        NudgeKind::DossierWithoutDraft => f.dossier_without_draft.as_ref().map(|(_, name)| {
-            n(
-                format!(
-                    "You scouted {name}, but there is no draft against them in the last {} weeks.",
-                    RECENT_DAYS / 7
-                ),
-                "Start a draft",
-                "/draft".into(),
-            )
-        }),
+        NudgeKind::DraftWithoutPlan => {
+            if !f.viewer_manages {
+                return None;
+            }
+            f.draft_without_plan.as_ref().map(|(id, name)| {
+                n(
+                    format!("\u{201c}{name}\u{201d} has no game plan yet."),
+                    "Write the game plan",
+                    format!("/game-plan?draft_id={id}"),
+                )
+            })
+        }
+        NudgeKind::DossierWithoutDraft => {
+            if !f.viewer_manages {
+                return None;
+            }
+            f.dossier_without_draft.as_ref().map(|(_, name)| {
+                n(
+                    format!(
+                        "You scouted {name}, but there is no draft against them in the last {} weeks.",
+                        RECENT_DAYS / 7
+                    ),
+                    "Start a draft",
+                    "/draft".into(),
+                )
+            })
+        }
         // The session page's own line (M165), never a Match Day nudge.
         NudgeKind::QuietPlayer => None,
     }
@@ -750,7 +786,7 @@ mod tests {
         assert_eq!(items.len(), 7);
         assert!(items.iter().all(|i| !i.done));
         assert_eq!(next_step(&items), Some(0));
-        assert_eq!(items[0].href.as_deref(), Some("/team/roster"));
+        assert_eq!(items[0].href.as_deref(), Some("/team/dashboard"));
         assert!(items[1..].iter().all(|i| i.href.is_none()));
         assert_eq!(items[3].status, "Needs a team");
     }
@@ -760,6 +796,7 @@ mod tests {
         let mut f = ChecklistFacts {
             team_name: Some("Northgate".into()),
             members: 1,
+            viewer_manages: true,
             ..Default::default()
         };
         let items = checklist(&f);
@@ -769,7 +806,7 @@ mod tests {
         );
         assert_eq!(next_step(&items), Some(1));
         assert_eq!(
-            items[1].detail,
+            items[2].detail,
             "0 of 5 positions have a starter. The team leader places players on the team page."
         );
         f.drafts = 2;
@@ -777,13 +814,13 @@ mod tests {
         let items = checklist(&f);
         assert_eq!(
             states(&items),
-            [true, false, false, true, false, false, false]
+            [true, false, false, false, true, false, false]
         );
-        assert_eq!(items[3].status, "2 drafts");
+        assert_eq!(items[4].status, "2 drafts");
         assert_eq!(next_step(&items), Some(1));
         f.starting_positions = 5;
         f.opponents = 1;
-        assert_eq!(next_step(&checklist(&f)), Some(4));
+        assert_eq!(next_step(&checklist(&f)), Some(1));
     }
 
     #[test]
@@ -797,11 +834,12 @@ mod tests {
             reviews: 6,
             members: 6,
             pending_requests: 0,
+            ..Default::default()
         };
         let items = checklist(&f);
         assert!(checklist_complete(&items));
         assert_eq!(next_step(&items), None);
-        assert_eq!(items[6].status, "6 members");
+        assert_eq!(items[1].status, "6 members");
         // A waiting join request counts as an invited teammate.
         let solo = ChecklistFacts {
             team_name: Some("Rooks".into()),
@@ -809,7 +847,7 @@ mod tests {
             pending_requests: 1,
             ..Default::default()
         };
-        assert!(checklist(&solo)[6].done);
+        assert!(checklist(&solo)[1].done);
     }
 
     #[test]
@@ -829,9 +867,86 @@ mod tests {
             reviews: 1,
             members: 2,
             pending_requests: 0,
+            ..Default::default()
         });
         assert!(!checklist_due(true, &[], &done, false));
         assert!(checklist_due(true, &[], &done, true));
+    }
+
+    #[test]
+    fn invite_comes_before_the_starting_five() {
+        let items = checklist(&ChecklistFacts::default());
+        assert_eq!(items.len(), 7);
+        assert!(items[1].title.contains("Invite"));
+        assert!(items[2].title.contains("starting five"));
+        // For a new team with 1 member and 0 starters, next_step should be Some(1) (Invite a teammate)
+        let f = ChecklistFacts {
+            team_name: Some("NewTeam".into()),
+            members: 1,
+            starting_positions: 0,
+            team_region: Some("EUW".into()),
+            viewer_leads: true,
+            viewer_manages: true,
+            ..Default::default()
+        };
+        let items = checklist(&f);
+        assert_eq!(next_step(&items), Some(1));
+        // The leader's step 1 names the region; step 2 is the action.
+        assert_eq!(items[0].status, "Created, EUW");
+        assert_eq!(items[1].href.as_deref(), Some("/team/dashboard#invite"));
+        assert_eq!(items[1].action, "Invite a player");
+        // A player sees the same fact with no button, and plain "Done".
+        let player = checklist(&ChecklistFacts {
+            viewer_leads: false,
+            viewer_manages: false,
+            ..f.clone()
+        });
+        assert_eq!(player[0].status, "Done");
+        assert_eq!(player[1].href, None);
+        assert_eq!(player[1].status, "To do");
+    }
+
+    #[test]
+    fn draft_and_dossier_nudges_are_for_leaders_only() {
+        let mut f = facts("2026-10-12T12:00:00Z");
+        f.draft_without_plan = Some(("draft:d".into(), "Rooks bo3".into()));
+        f.dossier_without_draft = Some(("opponent:o".into(), "Rooks".into()));
+        f.match_without_review = None;
+        f.old_open_items = 0;
+
+        // Leader/coach sees DraftWithoutPlan first
+        f.viewer_manages = true;
+        let n = pick_nudge(true, &f, &[], None).unwrap();
+        assert_eq!(n.kind, NudgeKind::DraftWithoutPlan);
+        assert_eq!(n.href, "/game-plan?draft_id=draft:d");
+
+        // With DraftWithoutPlan muted, they see DossierWithoutDraft
+        let muted = [row(NudgeKind::DraftWithoutPlan.key(), false, true)];
+        let n = pick_nudge(true, &f, &muted, None).unwrap();
+        assert_eq!(n.kind, NudgeKind::DossierWithoutDraft);
+
+        // Regular member sees nothing
+        f.viewer_manages = false;
+        assert!(pick_nudge(true, &f, &[], None).is_none());
+    }
+
+    #[test]
+    fn match_nudge_is_for_everyone() {
+        let mut f = facts("2026-10-12T12:00:00Z");
+        f.match_without_review = Some(PastMatch {
+            opponent: "Rooks".into(),
+            kind_label: "Scrim".into(),
+            plan_id: "game_plan:p".into(),
+        });
+        f.draft_without_plan = None;
+        f.dossier_without_draft = None;
+        f.old_open_items = 0;
+
+        // Regular member sees MatchWithoutReview
+        f.viewer_manages = false;
+        let n = pick_nudge(true, &f, &[], None).unwrap();
+        assert_eq!(n.kind, NudgeKind::MatchWithoutReview);
+        assert_eq!(n.href, "/post-game?plan_id=game_plan:p");
     }
 
     #[test]
@@ -857,6 +972,7 @@ mod tests {
             old_open_items: 0,
             draft_without_plan: None,
             dossier_without_draft: None,
+            viewer_manages: true,
         }
     }
 

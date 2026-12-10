@@ -94,13 +94,7 @@ pub const PAGES: &[NavPage] = &[
         "/team/dashboard",
         "Team",
         "team",
-        "notes roster bench substitutes",
-    ),
-    page(
-        "/team/roster",
-        "Roster",
-        "team",
-        "members players join invite",
+        "notes roster bench substitutes members players join invite",
     ),
     page("/me", "My games", "you", "solo ranked lp trends history"),
     page(
@@ -120,6 +114,94 @@ pub const HUBS: &[(&str, &str, &str)] = &[
     ("team", "Team", "/team/dashboard"),
     ("you", "You", "/me"),
 ];
+
+/// Hubs an account without a team sees (M160 solo mode): Match Day (`/`,
+/// the start page) and You. The team hubs would only land on "No team yet".
+const SOLO_HUBS: &[&str] = &["today", "you"];
+
+/// The phone menu without a team: the start page and the personal pages
+/// (the champion pool is personal, so it moves to You).
+const SOLO_MENU_GROUPS: &[(&str, &[&str])] = &[
+    ("Today", &["/"]),
+    (
+        "You",
+        &["/me", "/personal-learnings", "/champion-pool", "/profile"],
+    ),
+];
+
+/// Where "Find or create a team" goes (desktop bar and phone menu).
+pub const FIND_TEAM_HREF: &str = "/team/dashboard";
+
+/// What the navigation shows for an account with or without a team. One
+/// pure function drives the desktop hubs and sub-navigation, the phone menu
+/// and the command bar, so no surface leads a solo player to a team page.
+#[derive(Clone, Debug)]
+pub struct NavModel {
+    /// Hubs in bar order: (key, label, landing path).
+    pub hubs: Vec<(&'static str, &'static str, &'static str)>,
+    /// Phone menu groups: (heading, pages).
+    pub groups: Vec<(&'static str, Vec<NavPage>)>,
+    /// Every page the command bar may offer, in menu order.
+    pub pages: Vec<NavPage>,
+    /// Show the quiet "Find or create a team" link.
+    pub find_team: bool,
+}
+
+impl NavModel {
+    /// Whether the hub `key` is in the bar.
+    pub fn has_hub(&self, key: &str) -> bool {
+        self.hubs.iter().any(|(k, _, _)| *k == key)
+    }
+
+    /// The sub-navigation of a hub: its pages, or none when the hub is
+    /// not shown.
+    pub fn hub_pages(&self, key: &str) -> Vec<NavPage> {
+        if !self.has_hub(key) {
+            return Vec::new();
+        }
+        PAGES.iter().filter(|p| p.hub == key).copied().collect()
+    }
+}
+
+/// The navigation for an account with (`true`) or without a team.
+pub fn nav_model(has_team: bool) -> NavModel {
+    let groups_src: &[(&str, &[&str])] = if has_team {
+        MENU_GROUPS
+    } else {
+        SOLO_MENU_GROUPS
+    };
+    let groups: Vec<(&'static str, Vec<NavPage>)> = groups_src
+        .iter()
+        .map(|(heading, paths)| {
+            let pages = paths
+                .iter()
+                .filter_map(|p| PAGES.iter().find(|x| x.path == *p).copied())
+                .collect::<Vec<_>>();
+            (*heading, pages)
+        })
+        .filter(|(_, pages)| !pages.is_empty())
+        .collect();
+    let pages = PAGES
+        .iter()
+        .filter(|p| {
+            groups
+                .iter()
+                .any(|(_, g)| g.iter().any(|x| x.path == p.path))
+        })
+        .copied()
+        .collect();
+    let hubs = HUBS
+        .iter()
+        .filter(|(k, _, _)| has_team || SOLO_HUBS.contains(k))
+        .copied()
+        .collect();
+    NavModel {
+        hubs,
+        groups,
+        pages,
+        find_team: !has_team,
+    }
+}
 
 /// The hub a path belongs to, `""` for pages outside the hubs (sign-in,
 /// legal, closed beta, admin, shared links). Match detail pages sit under
@@ -143,8 +225,9 @@ pub fn hub_for_path(path: &str) -> &'static str {
 }
 
 /// Every page the command bar can jump to.
-fn route_commands(is_admin: bool) -> Vec<Command> {
-    let mut out: Vec<Command> = PAGES
+fn route_commands(is_admin: bool, has_team: bool) -> Vec<Command> {
+    let mut out: Vec<Command> = nav_model(has_team)
+        .pages
         .iter()
         .map(|p| {
             let hint = HUBS
@@ -155,6 +238,13 @@ fn route_commands(is_admin: bool) -> Vec<Command> {
             Command::go(p.label, p.path).hint(hint).keywords(p.keywords)
         })
         .collect();
+    if !has_team {
+        out.push(
+            Command::go("Find or create a team", FIND_TEAM_HREF)
+                .hint("Team")
+                .keywords("team join create roster invite"),
+        );
+    }
     out.push(
         Command::go("New learning", "/personal-learnings/new")
             .hint("You")
@@ -230,6 +320,37 @@ pub const ADMIN_LINKS: &[(&str, &str)] = &[
     ("Re-import games", "/admin/reimport"),
 ];
 
+/// The nav notice for members an invite link placed in the starting five
+/// (M160), shown to the leader and coaches.
+pub fn auto_placed_line(n: usize) -> String {
+    if n == 1 {
+        "1 player joined and was placed as a starter \u{2014} check the team page".to_string()
+    } else {
+        format!("{n} players joined and were placed as starters \u{2014} check the team page")
+    }
+}
+
+/// The bell's label: what its count is made of, so a count from placement
+/// notices never reads as join requests (M160 R1d).
+pub fn bell_label(requests: usize, placed: usize) -> String {
+    let req = match requests {
+        0 => None,
+        1 => Some("1 join request".to_string()),
+        n => Some(format!("{n} join requests")),
+    };
+    let pl = match placed {
+        0 => None,
+        1 => Some("1 new member placed".to_string()),
+        n => Some(format!("{n} new members placed")),
+    };
+    match (req, pl) {
+        (Some(r), Some(p)) => format!("{r}, {p}"),
+        (Some(r), None) => r,
+        (None, Some(p)) => p,
+        (None, None) => "No team notices".to_string(),
+    }
+}
+
 /// "Your reports" with the number of reports that changed since last seen.
 pub fn reports_label(updates: usize) -> String {
     if updates == 0 {
@@ -242,10 +363,16 @@ pub fn reports_label(updates: usize) -> String {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, Default)]
 pub struct Notifications {
     pub pending_requests: Vec<JoinRequest>,
-    pub is_leader: bool,
+    /// The user leads the team or is one of its coaches: the pending join
+    /// requests and auto-placed members are theirs to answer (M160 item 3).
+    pub can_manage: bool,
     /// The user's bug reports whose status changed since they last looked.
     #[serde(default)]
     pub report_updates: usize,
+    /// M160: members an invite link placed in an open starter slot that the
+    /// leader or a coach has not kept or undone yet (0 for everyone else).
+    #[serde(default)]
+    pub auto_placed: usize,
 }
 
 #[server]
@@ -271,19 +398,26 @@ pub async fn get_notifications() -> Result<Notifications, ServerFnError> {
     else {
         return Ok(base);
     };
-    if !db::is_team_leader(&db, &user.id, &team_id)
+    if !db::is_team_leader_or_coach(&db, &user.id, &team_id)
         .await
         .map_err(authz::server_err)?
     {
         return Ok(base);
     }
+    // The leader and the coaches answer the join requests (M160 item 3)
+    // and the automatic placements (M160 item 2b).
+    let auto_placed = db::list_auto_placed(&db, &team_id)
+        .await
+        .map(|v| v.len())
+        .unwrap_or(0);
     let pending = db::list_pending_join_requests(&db, &team_id)
         .await
         .unwrap_or_default();
     Ok(Notifications {
         pending_requests: pending,
-        is_leader: true,
+        can_manage: true,
         report_updates,
+        auto_placed,
     })
 }
 
@@ -335,6 +469,24 @@ pub async fn get_nav_counts() -> Result<NavCounts, ServerFnError> {
     })
 }
 
+/// Whether the signed-in account belongs to a team (M160 solo mode: the
+/// team hubs are hidden without one). Signed out is `false`; the nav shows
+/// no hubs then anyway.
+#[server]
+pub async fn get_nav_has_team() -> Result<bool, ServerFnError> {
+    use crate::server::authz;
+    use crate::server::db;
+
+    let Some(user) = authz::optional_user().await? else {
+        return Ok(false);
+    };
+    let db = authz::db()?;
+    Ok(db::get_user_team_id(&db, &user.id)
+        .await
+        .map_err(authz::server_err)?
+        .is_some())
+}
+
 /// "3 drafts", "1 dossier", "" for none.
 fn count_label(n: usize, one: &str, many: &str) -> String {
     match n {
@@ -351,10 +503,7 @@ const MENU_GROUPS: &[(&str, &[&str])] = &[
         &["/", "/opponents", "/draft", "/tree-drafter", "/game-plan"],
     ),
     ("After the game", &["/post-game", "/action-items", "/stats"]),
-    (
-        "Team",
-        &["/team/dashboard", "/team/roster", "/champion-pool"],
-    ),
+    ("Team", &["/team/dashboard", "/champion-pool"]),
     ("You", &["/me", "/personal-learnings", "/profile"]),
 ];
 
@@ -401,10 +550,14 @@ pub fn is_share_path(path: &str) -> bool {
 fn PhoneMenu(
     open: RwSignal<bool>,
     is_admin: bool,
+    /// Without a team the menu lists only Match Day and You, plus "Find or
+    /// create a team" (M160).
+    has_team: bool,
     username: String,
     counts: ReadSignal<Option<NavCounts>>,
 ) -> impl IntoView {
     let location = use_location();
+    let model = nav_model(has_team);
     let username = StoredValue::new(username);
     let count_for = move |path: &str, c: &NavCounts| -> Option<AnyView> {
         let text = match path {
@@ -422,12 +575,13 @@ fn PhoneMenu(
                 0 => String::new(),
                 n => format!("{n} open"),
             },
-            "/team/roster" => count_label(c.members, "member", "members"),
+            "/team/dashboard" => count_label(c.members, "member", "members"),
             "/personal-learnings" => count_label(c.learnings, "note", "notes"),
             _ => String::new(),
         };
         (!text.is_empty()).then(|| view! { <span>{text}</span> }.into_any())
     };
+    let groups = StoredValue::new(model.groups);
     view! {
         <Dialog id="phone-menu" open=open title="Menu" size=DialogSize::Sheet>
             <nav aria-label="Phone menu" class="-mx-5 -my-4" data-phone-menu>
@@ -440,12 +594,12 @@ fn PhoneMenu(
                     </div>
                     <UserAvatar name=username.get_value() size=AvatarSize::Md />
                 </div>
-                {MENU_GROUPS.iter().map(|(heading, paths)| {
+                {move || groups.get_value().into_iter().map(|(heading, pages)| {
                     let heading_id = format!("phone-menu-{}", heading.to_lowercase().replace(' ', "-"));
                     view! {
-                        <h3 id=heading_id.clone() class="eyebrow px-5 pb-2 pt-5">{*heading}</h3>
+                        <h3 id=heading_id.clone() class="eyebrow px-5 pb-2 pt-5">{heading}</h3>
                         <ul aria-labelledby=heading_id>
-                            {paths.iter().filter_map(|p| PAGES.iter().find(|x| x.path == *p)).map(|pg| {
+                            {pages.into_iter().map(|pg| {
                                 let path = pg.path;
                                 view! {
                                     <li>
@@ -470,6 +624,20 @@ fn PhoneMenu(
                         </ul>
                     }
                 }).collect_view()}
+                {model.find_team.then(|| view! {
+                    <ul class="mt-5 border-t border-rule">
+                        <li>
+                            <A
+                                href=FIND_TEAM_HREF
+                                attr:class="grid min-h-12 items-center border-b border-rule px-5 text-reading text-secondary transition-colors hover:bg-ink-2 hover:text-primary"
+                                attr:data-testid="phone-find-team"
+                                on:click=move |_| open.set(false)
+                            >
+                                "Find or create a team"
+                            </A>
+                        </li>
+                    </ul>
+                })}
                 <h3 id="phone-menu-community" class="eyebrow px-5 pb-2 pt-5">"Community"</h3>
                 <ul aria-labelledby="phone-menu-community">
                     {COMMUNITY_LINKS.iter().map(|(label, path, _)| view! {
@@ -515,6 +683,10 @@ pub fn Nav() -> impl IntoView {
     let logout_version = logout_action.version();
     let user = Resource::new(move || logout_version.get(), |_| get_current_user());
     let notifications = Resource::new(|| (), |_| get_notifications());
+    // Team membership (M160 solo mode). Until it is known the hubs are not
+    // drawn at all (as before the user resolves), so a solo player never
+    // sees five hubs collapse to two; a failed check keeps the full bar.
+    let membership = Resource::new(move || logout_version.get(), |_| get_nav_has_team());
     // Created here, not inside the user's Suspense: a resource created after
     // an await would get a different id on the server and in the browser and
     // shift every resource of the page during hydration.
@@ -584,6 +756,8 @@ pub fn Nav() -> impl IntoView {
     let location = use_location();
     let active_hub = Signal::derive(move || hub_for_path(&location.pathname.get()).to_string());
     let signed_in = Signal::derive(move || matches!(user.get(), Some(Ok(Some(_)))));
+    // `None` while membership is loading.
+    let has_team = Signal::derive(move || membership.get().map(|r| r.unwrap_or(true)));
 
     view! {
         <header class="sticky top-0 z-(--z-nav) border-b border-rule bg-ink-1">
@@ -595,24 +769,39 @@ pub fn Nav() -> impl IntoView {
 
                     // The user is a resource: read it inside a Suspense.
                     <Suspense fallback=|| ()>
-                    <Show when=move || signed_in.get()>
+                    <Show when=move || signed_in.get() && has_team.get().is_some()>
                         <nav class="hidden md:flex items-center gap-5" aria-label="Primary">
-                            {HUBS.iter().map(|(key, label, href)| {
-                                let key = *key;
-                                let paths: Vec<&'static str> = PAGES.iter().filter(|p| p.hub == key).map(|p| p.path).collect();
+                            {move || {
+                                let model = nav_model(has_team.get().unwrap_or(true));
+                                let find_team = model.find_team;
+                                let hubs = model.hubs.into_iter().map(|(key, label, href)| {
+                                    let paths: Vec<&'static str> = PAGES.iter().filter(|p| p.hub == key).map(|p| p.path).collect();
+                                    view! {
+                                        <A
+                                            href=href
+                                            attr:class=move || hub_class(active_hub.get() == key)
+                                            attr:aria-current=move || (active_hub.get() == key).then_some("true")
+                                        >
+                                            {label}
+                                            {move || crate::components::guidance::any_new(&paths).then(|| view! {
+                                                <span class="ml-1.5 text-caption font-semibold text-info" data-new-hub=key><span class="sr-only">", "</span>"New"</span>
+                                            })}
+                                        </A>
+                                    }
+                                }).collect_view();
                                 view! {
-                                    <A
-                                        href=*href
-                                        attr:class=move || hub_class(active_hub.get() == key)
-                                        attr:aria-current=move || (active_hub.get() == key).then_some("true")
-                                    >
-                                        {*label}
-                                        {move || crate::components::guidance::any_new(&paths).then(|| view! {
-                                            <span class="ml-1.5 text-caption font-semibold text-info" data-new-hub=key><span class="sr-only">", "</span>"New"</span>
-                                        })}
-                                    </A>
+                                    {hubs}
+                                    {find_team.then(|| view! {
+                                        <A
+                                            href=FIND_TEAM_HREF
+                                            attr:class="flex h-12 items-center px-0.5 text-label text-secondary transition-colors hover:text-primary"
+                                            attr:data-testid="find-team-link"
+                                        >
+                                            "Find or create a team"
+                                        </A>
+                                    })}
                                 }
-                            }).collect_view()}
+                            }}
                         </nav>
                     </Show>
                     </Suspense>
@@ -620,15 +809,20 @@ pub fn Nav() -> impl IntoView {
                     <div class="flex-1" />
 
                     <div class="flex items-center gap-3">
-                        // Join requests waiting for the team leader.
+                        // Join requests waiting for the leader or a coach
+                        // (M160 item 3), and (M160 item 2b) members an invite
+                        // link placed as starters, to keep or undo.
                         <Suspense fallback=|| ()>
                             {move || {
                                 let notifs = notifications.get().and_then(|r| r.ok()).unwrap_or_default();
-                                let count = notifs.pending_requests.len();
+                                let auto_placed = notifs.auto_placed;
+                                let count = notifs.pending_requests.len() + auto_placed;
+                                let label = bell_label(notifs.pending_requests.len(), auto_placed);
                                 if count == 0 {
                                     return ().into_any();
                                 }
                                 let reqs = notifs.pending_requests;
+                                let has_reqs = !reqs.is_empty();
                                 view! {
                                     <div class="relative">
                                         <button
@@ -636,7 +830,8 @@ pub fn Nav() -> impl IntoView {
                                             on:click=move |_| notif_open.update(|v| *v = !*v)
                                             class="relative inline-flex h-8 items-center gap-2 rounded-ctl px-2 text-label text-secondary transition-colors hover:bg-ink-3 hover:text-primary cursor-pointer"
                                             aria-expanded=move || notif_open.get().to_string()
-                                            aria-label=format!("Join requests: {count} waiting")
+                                            aria-label=label.clone()
+                                            title=label
                                         >
                                             <svg class="size-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
                                                 <path stroke-linecap="round" stroke-linejoin="round" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
@@ -650,7 +845,18 @@ pub fn Nav() -> impl IntoView {
                                             class="absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-ctl border border-outline bg-ink-2 shadow-overlay z-(--z-popover)"
                                             style:display=move || if notif_open.get() { "block" } else { "none" }
                                         >
-                                            <p class="border-b border-rule px-4 py-3 eyebrow">"Join requests"</p>
+                                            {(auto_placed > 0).then(|| view! {
+                                                <A
+                                                    href="/team/dashboard"
+                                                    attr:class="block border-b border-rule px-4 py-3 text-body text-primary transition-colors hover:bg-ink-3"
+                                                    on:click=move |_| notif_open.set(false)
+                                                >
+                                                    {auto_placed_line(auto_placed)}
+                                                </A>
+                                            })}
+                                            {has_reqs.then(|| view! {
+                                                <p class="border-b border-rule px-4 py-3 eyebrow">"Join requests"</p>
+                                            })}
                                             <div class="max-h-64 overflow-y-auto">
                                                 {reqs.into_iter().map(|req| {
                                                     let req_id_accept = req.id.clone();
@@ -730,7 +936,8 @@ pub fn Nav() -> impl IntoView {
                                                 logout_action.dispatch(Logout {});
                                             }
                                         });
-                                        let commands = route_commands(u.is_admin);
+                                        let has_team = membership.await.unwrap_or(true);
+                                        let commands = route_commands(u.is_admin, has_team);
                                         view! {
                                             <crate::components::guidance::CommandBarHint />
                                             <button
@@ -780,7 +987,7 @@ pub fn Nav() -> impl IntoView {
                                             >
                                                 "Menu"
                                             </button>
-                                            <PhoneMenu open=menu_open is_admin=u.is_admin username=name.clone() counts=counts />
+                                            <PhoneMenu open=menu_open is_admin=u.is_admin has_team=has_team username=name.clone() counts=counts />
                                         }.into_any()
                                     }
                                     // A guest on a share page gets the brand only (M5
@@ -808,9 +1015,18 @@ pub fn Nav() -> impl IntoView {
                     if hub.is_empty() || hub == "today" || !signed_in.get() {
                         return ().into_any();
                     }
+                    // A team hub's sub-navigation is not drawn without a team.
+                    let Some(team) = has_team.get() else {
+                        return ().into_any();
+                    };
+                    let pages = nav_model(team).hub_pages(&hub);
+                    // One page is no choice: no sub-navigation row (M160 R1d).
+                    if pages.len() < 2 {
+                        return ().into_any();
+                    }
                     view! {
                         <nav class="-mb-px hidden flex-wrap gap-x-5 border-t border-rule md:flex" aria-label="Sub-navigation">
-                            {PAGES.iter().filter(|p| p.hub == hub).map(|p| {
+                            {pages.into_iter().map(|p| {
                                 let path = p.path;
                                 view! {
                                     <A
@@ -840,6 +1056,13 @@ pub fn Nav() -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_bell_label_names_what_it_counts() {
+        assert_eq!(bell_label(0, 1), "1 new member placed");
+        assert_eq!(bell_label(2, 0), "2 join requests");
+        assert_eq!(bell_label(1, 3), "1 join request, 3 new members placed");
+    }
 
     #[test]
     fn every_page_has_a_hub_and_lands_in_it() {
@@ -875,7 +1098,7 @@ mod tests {
 
     #[test]
     fn the_command_bar_covers_every_page() {
-        let cmds = route_commands(true);
+        let cmds = route_commands(true, true);
         for p in PAGES {
             assert!(
                 cmds.iter().any(|c| c.href.as_deref() == Some(p.path)),
@@ -886,14 +1109,14 @@ mod tests {
         assert!(cmds
             .iter()
             .any(|c| c.href.as_deref() == Some("/legal/datenschutz")));
-        assert!(!route_commands(false)
+        assert!(!route_commands(false, true)
             .iter()
             .any(|c| c.href.as_deref() == Some("/admin/invites")));
     }
 
     #[test]
     fn community_and_admin_commands() {
-        let cmds = route_commands(true);
+        let cmds = route_commands(true, true);
         for (_, path, _) in COMMUNITY_LINKS {
             assert!(
                 cmds.iter().any(|c| c.href.as_deref() == Some(*path)),
@@ -906,11 +1129,93 @@ mod tests {
                 "{path}"
             );
         }
-        assert!(!route_commands(false)
+        assert!(!route_commands(false, true)
             .iter()
             .any(|c| c.href.as_deref() == Some("/admin")));
         assert_eq!(reports_label(0), "Your reports");
         assert_eq!(reports_label(2), "Your reports (2 updated)");
+    }
+
+    #[test]
+    fn with_a_team_the_model_is_the_full_navigation() {
+        let m = nav_model(true);
+        assert_eq!(m.hubs, HUBS.to_vec());
+        assert_eq!(m.pages.len(), PAGES.len());
+        assert_eq!(m.groups.len(), MENU_GROUPS.len());
+        assert!(!m.find_team);
+        for (key, _, _) in HUBS {
+            assert_eq!(
+                m.hub_pages(key).len(),
+                PAGES.iter().filter(|p| p.hub == *key).count()
+            );
+        }
+        assert!(!route_commands(false, true)
+            .iter()
+            .any(|c| c.label == "Find or create a team"));
+    }
+
+    #[test]
+    fn without_a_team_only_match_day_and_you_show() {
+        let m = nav_model(false);
+        let keys: Vec<&str> = m.hubs.iter().map(|(k, _, _)| *k).collect();
+        assert_eq!(keys, vec!["today", "you"]);
+        assert!(m.find_team);
+        for team_hub in ["prep", "review", "team"] {
+            assert!(!m.has_hub(team_hub));
+            assert!(m.hub_pages(team_hub).is_empty(), "{team_hub}");
+        }
+        assert_eq!(m.hub_pages("you").len(), 3);
+        // Every surface: no page that needs a team, but the personal ones.
+        let team_pages = [
+            "/opponents",
+            "/draft",
+            "/tree-drafter",
+            "/game-plan",
+            "/post-game",
+            "/action-items",
+            "/stats",
+            "/team/dashboard",
+        ];
+        let menu: Vec<&str> = m
+            .groups
+            .iter()
+            .flat_map(|(_, g)| g.iter().map(|p| p.path))
+            .collect();
+        let headings: Vec<&str> = m.groups.iter().map(|(h, _)| *h).collect();
+        assert_eq!(headings, vec!["Today", "You"]);
+        let cmds = route_commands(false, false);
+        for path in team_pages {
+            assert!(!menu.contains(&path), "phone menu lists {path}");
+            assert!(!m.pages.iter().any(|p| p.path == path), "{path}");
+            assert!(
+                !cmds
+                    .iter()
+                    .any(|c| c.href.as_deref() == Some(path) && c.label != "Find or create a team"),
+                "command bar offers {path}"
+            );
+        }
+        for path in [
+            "/",
+            "/me",
+            "/personal-learnings",
+            "/champion-pool",
+            "/profile",
+        ] {
+            assert_eq!(menu.iter().filter(|x| **x == path).count(), 1, "{path}");
+            assert!(
+                cmds.iter().any(|c| c.href.as_deref() == Some(path)),
+                "{path}"
+            );
+        }
+        assert!(cmds.iter().any(
+            |c| c.label == "Find or create a team" && c.href.as_deref() == Some(FIND_TEAM_HREF)
+        ));
+        // Every solo menu page exists in PAGES.
+        for (_, paths) in SOLO_MENU_GROUPS {
+            for p in *paths {
+                assert!(PAGES.iter().any(|x| x.path == *p), "{p}");
+            }
+        }
     }
 
     #[test]

@@ -675,9 +675,9 @@ fn NoTeamHome(username: String, guide: HomeGuide, on_change: Callback<()>) -> im
                 <EmptyState
                     title="Match Day needs a team"
                     level=HeadingLevel::H2
-                    message="Match Day walks your team through the next scrim or match: the opponent brief, draft plans, the game plan, open action items and the review. Create a team, use your team's invite link, or ask to join one on the roster page."
+                    message="Match Day walks your team through the next scrim or match: the opponent brief, draft plans, the game plan, open action items and the review. Create a team, use your team's invite link, or ask to join one on the team page."
                     cta_label="Create or join your team"
-                    cta_href="/team/roster"
+                    cta_href="/team/dashboard"
                 />
             })}
             <section class="mt-12" aria-labelledby="home-yours">
@@ -736,7 +736,9 @@ fn MatchDayView(md: MatchDay, guide: HomeGuide, on_change: Callback<()>) -> impl
         leptos::task::spawn_local(async move {
             match mark_brief_read(id, read).await {
                 Ok(()) => on_change.run(()),
-                Err(e) => toast.push.run(Toast::error(e.to_string())),
+                Err(e) => toast
+                    .push
+                    .run(Toast::error(crate::models::utils::error_text(&e))),
             }
         });
     });
@@ -1004,7 +1006,7 @@ fn EarlierWorkList(
                             busy.set(None);
                             toast
                                 .push
-                                .run(Toast::error(format!("Could not link it: {e}")));
+                                .run(Toast::error(format!("Could not link it: {}", crate::models::utils::error_text(&e))));
                         }
                     }
                 });
@@ -1427,7 +1429,9 @@ fn MatchEditor(
                     toast.push.run(Toast::success("Match removed"));
                     on_saved.run(());
                 }
-                Err(e) => toast.push.run(Toast::error(e.to_string())),
+                Err(e) => toast
+                    .push
+                    .run(Toast::error(crate::models::utils::error_text(&e))),
             }
         });
     });

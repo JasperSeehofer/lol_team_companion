@@ -7,9 +7,9 @@ use crate::components::clipboard::{self, CopyState};
 use crate::components::local_time::{LocalTime, TimeStyle};
 use crate::components::ui::{ctrl_enter_submits, enter_submits, Keycap};
 use crate::components::ui::{
-    AvatarSize, Button, ButtonSize, ButtonVariant, ChampionAvatar, ConfirmDialog, ConfirmTone,
-    Dialog, EmptySize, EmptyState, Field, GameResult, GlyphSize, InputKind, LoadFailed, Menu,
-    MenuAlign, MenuItem, NoTeamState, PageHeader, PageShell, ResultGlyph, Role, RoleLabel,
+    AvatarSize, Button, ButtonSize, ButtonVariant, Callout, ChampionAvatar, ConfirmDialog,
+    ConfirmTone, Dialog, EmptySize, EmptyState, Field, GameResult, GlyphSize, InputKind,
+    LoadFailed, Menu, MenuAlign, MenuItem, PageHeader, PageShell, ResultGlyph, Role, RoleLabel,
     SectionHeader, Select, SelectOption, Skeleton, SkeletonGroup, SkeletonShape, TextField, Toast,
     ToastContext, UserAvatar,
 };
@@ -18,6 +18,8 @@ use crate::models::invite::Invite;
 use crate::models::team::Team;
 use crate::models::team_note::TeamNote;
 use crate::models::user::{JoinRequest, TeamMember};
+use crate::pages::team::roster::list_teams;
+use crate::pages::team::roster::NoTeamRoster;
 use leptos::prelude::*;
 use leptos_router::components::A;
 
@@ -155,16 +157,36 @@ pub const TEAM_INVITE_MAX_USES: i64 = 20;
 /// Longest a team code may stay valid, in days.
 pub const TEAM_INVITE_MAX_DAYS: i64 = 30;
 
-/// Place a member (leader only): `top` ... `support` starts them in that
-/// position (the starter there moves to the bench), `substitute` benches
-/// them, `coach` makes them a coach, `member` leaves them unplaced.
+/// Place a member: `top` ... `support` starts them in that position (the
+/// starter there moves to the bench), `substitute` benches them, `coach`
+/// makes them a coach, `member` leaves them unplaced. The leader may place
+/// anyone; a coach may place only plain members and substitutes — never the
+/// leader, never another coach, never onto "coach" (M160 item 3, the pure
+/// rule `models::team::may_set_place`).
 #[server]
 pub async fn set_member_place(member_user_id: String, place: String) -> Result<(), ServerFnError> {
     use crate::server::authz;
     use crate::server::db::{self, RosterPlace};
 
     let ctx = authz::authed().await?;
-    let team_id = ctx.require_leader().await?;
+    let team_id = ctx.require_leader_or_coach().await?;
+    let actor_is_leader = db::is_team_leader(&ctx.db, &ctx.user.id, &team_id)
+        .await
+        .map_err(authz::server_err)?;
+    let target_is_leader = db::is_team_leader(&ctx.db, &member_user_id, &team_id)
+        .await
+        .map_err(authz::server_err)?;
+    let target_is_coach = db::is_team_coach(&ctx.db, &member_user_id, &team_id)
+        .await
+        .map_err(authz::server_err)?;
+    if !crate::models::team::may_set_place(
+        actor_is_leader,
+        target_is_leader,
+        target_is_coach,
+        place == "coach",
+    ) {
+        return Err(ServerFnError::new(authz::LEADER_ONLY));
+    }
     let result = match place.as_str() {
         "substitute" => {
             db::set_member_place(&ctx.db, &team_id, &member_user_id, RosterPlace::Substitute).await
@@ -177,7 +199,17 @@ pub async fn set_member_place(member_user_id: String, place: String) -> Result<(
         }
         position => match Role::parse(position) {
             Some(r) if r.key() == position => {
-                db::assign_to_slot(&ctx.db, &team_id, &member_user_id, position).await
+                // A coach may never bench the leader by taking their
+                // position (M160 item 3 fix 1): the guard runs inside
+                // `assign_to_slot`'s transaction.
+                db::assign_to_slot(
+                    &ctx.db,
+                    &team_id,
+                    &member_user_id,
+                    position,
+                    !actor_is_leader,
+                )
+                .await
             }
             _ => return Err(ServerFnError::new("Unknown roster place")),
         },
@@ -236,6 +268,9 @@ pub async fn leave_team() -> Result<(), ServerFnError> {
         .map_err(authz::server_err)
 }
 
+/// The pending join requests of the caller's team. The leader and the
+/// team's coaches see them (M160 item 3); everyone else gets an empty list,
+/// so the page can create the resource for every member.
 #[server]
 pub async fn get_pending_requests() -> Result<Vec<JoinRequest>, ServerFnError> {
     use crate::server::authz;
@@ -245,24 +280,27 @@ pub async fn get_pending_requests() -> Result<Vec<JoinRequest>, ServerFnError> {
     let Some(team_id) = ctx.team().await? else {
         return Ok(Vec::new());
     };
-    if !db::is_team_leader(&ctx.db, &ctx.user.id, &team_id)
+    if !db::is_team_leader_or_coach(&ctx.db, &ctx.user.id, &team_id)
         .await
         .map_err(authz::server_err)?
     {
-        return Ok(Vec::new()); // non-leaders see an empty list
+        return Ok(Vec::new()); // plain members see an empty list
     }
     db::list_pending_join_requests(&ctx.db, &team_id)
         .await
         .map_err(authz::server_err)
 }
 
+/// Accept or decline a join request of the caller's team (M160 item 3: the
+/// leader or a coach; the team is the caller's own, never one from the
+/// client, and the request must belong to it).
 #[server]
 pub async fn handle_join_request(request_id: String, accept: bool) -> Result<(), ServerFnError> {
     use crate::server::authz;
     use crate::server::db;
 
     let ctx = authz::authed().await?;
-    let team_id = ctx.require_leader().await?;
+    let team_id = ctx.require_leader_or_coach().await?;
     db::respond_to_join_request(&ctx.db, &request_id, accept, &team_id)
         .await
         .map_err(authz::server_err)
@@ -422,6 +460,76 @@ pub async fn get_pool_gap_panel() -> Result<Vec<PoolGapWarning>, ServerFnError> 
     Ok(summary.pool_gap_warnings)
 }
 
+/// A member an invite link placed in an open starter slot (M160), waiting
+/// for the leader or a coach to keep or undo it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AutoPlaced {
+    pub user_id: String,
+    pub username: String,
+    /// The position key: top, jungle, mid, bot, support.
+    pub role: String,
+}
+
+/// The team's automatic placements not answered yet. The leader and the
+/// team's coaches see them; everyone else (and an account without a team)
+/// gets an empty list, so the page can create the resource for every member.
+#[server]
+pub async fn get_auto_placed() -> Result<Vec<AutoPlaced>, ServerFnError> {
+    use crate::server::{authz, db};
+
+    let ctx = authz::authed().await?;
+    let Some(team_id) = ctx.team().await? else {
+        return Ok(Vec::new());
+    };
+    if !db::is_team_leader_or_coach(&ctx.db, &ctx.user.id, &team_id)
+        .await
+        .map_err(authz::server_err)?
+    {
+        return Ok(Vec::new());
+    }
+    let rows = db::list_auto_placed(&ctx.db, &team_id)
+        .await
+        .map_err(authz::server_err)?;
+    Ok(rows
+        .into_iter()
+        .map(|m| AutoPlaced {
+            user_id: m.user_id,
+            username: m.username,
+            role: m.role,
+        })
+        .collect())
+}
+
+/// The leader or a coach answers an automatic placement: `undo` moves the
+/// member to "Not placed yet", otherwise the placement stays. Only a member
+/// of the session's team who was placed automatically can be changed.
+#[server]
+pub async fn answer_auto_placed(member_user_id: String, undo: bool) -> Result<(), ServerFnError> {
+    use crate::server::{authz, db};
+
+    let ctx = authz::authed().await?;
+    let team_id = ctx.require_leader_or_coach().await?;
+    // A coach answers only for plain members (never the leader, never a
+    // coach): the same rule as placing someone by hand.
+    let actor_is_leader = db::is_team_leader(&ctx.db, &ctx.user.id, &team_id)
+        .await
+        .map_err(authz::server_err)?;
+    if !actor_is_leader {
+        let target_is_leader = db::is_team_leader(&ctx.db, &member_user_id, &team_id)
+            .await
+            .map_err(authz::server_err)?;
+        let target_is_coach = db::is_team_coach(&ctx.db, &member_user_id, &team_id)
+            .await
+            .map_err(authz::server_err)?;
+        if !crate::models::team::may_set_place(false, target_is_leader, target_is_coach, false) {
+            return Err(ServerFnError::new(authz::LEADER_ONLY));
+        }
+    }
+    db::clear_auto_placed(&ctx.db, &team_id, &member_user_id, undo)
+        .await
+        .map_err(authz::server_err)
+}
+
 // ---------------------------------------------------------------------------
 // Roster helpers
 // ---------------------------------------------------------------------------
@@ -488,23 +596,36 @@ fn intern(s: String) -> &'static str {
     leaked
 }
 
-/// The leader's actions on one member, as menu items.
-fn member_actions(m: &TeamMember, is_self: bool) -> Vec<MenuItem> {
+/// The roster actions on one member, as menu items. The leader and the
+/// coaches get the place items (M160 item 3); "Make coach", "Make team
+/// leader" and "Remove from team" are the leader's alone
+/// (`actor_is_leader`), and a coach never sees them on the leader's or a
+/// coach's row (the menu is not shown there at all). A coach also gets no
+/// "Start as X" for a position the leader currently starts
+/// (`leader_starts`, M160 item 3 fix 1: the server refuses to bench the
+/// leader, `assign_to_slot`'s `protect_leader`).
+fn member_actions(
+    m: &TeamMember,
+    is_self: bool,
+    actor_is_leader: bool,
+    leader_starts: &[Role],
+) -> Vec<MenuItem> {
     let mut items: Vec<MenuItem> = Role::ALL
         .iter()
         .filter(|r| !(m.roster_type == "starter" && Role::parse(&m.role) == Some(**r)))
+        .filter(|r| actor_is_leader || !leader_starts.contains(r))
         .map(|r| MenuItem::new(r.key(), format!("Start as {}", r.label())))
         .collect();
     if m.roster_type != "substitute" {
         items.push(MenuItem::new("substitute", "Move to the bench"));
     }
-    if m.roster_type != "coach" {
+    if m.roster_type != "coach" && actor_is_leader {
         items.push(MenuItem::new("coach", "Make coach"));
     }
     if m.roster_type != "member" {
         items.push(MenuItem::new("member", "Take off the roster"));
     }
-    if !is_self {
+    if !is_self && actor_is_leader {
         items.push(MenuItem::new("lead", "Make team leader"));
         items.push(MenuItem::new("kick", "Remove from team").danger());
     }
@@ -519,6 +640,7 @@ struct TeamResources {
     games: Resource<Result<Vec<RecentMatch>, ServerFnError>>,
     gaps: Resource<Result<Vec<PoolGapWarning>, ServerFnError>>,
     invites: Resource<Result<(String, Vec<Invite>), ServerFnError>>,
+    auto_placed: Resource<Result<Vec<AutoPlaced>, ServerFnError>>,
 }
 
 #[component]
@@ -530,6 +652,10 @@ pub fn TeamDashboard() -> impl IntoView {
         }
     });
     let team = Resource::new(|| (), |_| get_team_dashboard());
+    // The team list of the no-team state, created here as well: every
+    // resource of the page comes into being before its first Suspense, so
+    // the server and the browser register them in the same order.
+    let teams = Resource::new(|| (), |_| list_teams());
     // Every resource of the page is created here, before any Suspense, so
     // the server and the browser register them in the same order.
     let res = TeamResources {
@@ -538,6 +664,7 @@ pub fn TeamDashboard() -> impl IntoView {
         games: Resource::new(|| (), |_| get_recent_team_matches()),
         gaps: Resource::new(|| (), |_| get_pool_gap_panel()),
         invites: Resource::new(|| (), |_| list_team_invites()),
+        auto_placed: Resource::new(|| (), |_| get_auto_placed()),
     };
     let reload = Callback::new(move |_| {
         team.refetch();
@@ -554,10 +681,9 @@ pub fn TeamDashboard() -> impl IntoView {
             }>
                 {move || Suspend::new(async move {
                     match team.await {
-                        Ok(Some((t, members, me))) => view! { <TeamView team=t members=members me=me reload=reload res=res /> }.into_any(),
+                        Ok(Some((t, members, me))) => view! { <TeamView team=t members=members me=me reload=reload res /> }.into_any(),
                         Ok(None) => view! {
-                            <PageHeader title="Team" />
-                            <NoTeamState />
+                            <NoTeamRoster teams=teams />
                         }.into_any(),
                         Err(_) => view! {
                             <PageHeader title="Team" />
@@ -580,12 +706,15 @@ fn TeamView(
 ) -> impl IntoView {
     let toast = use_context::<ToastContext>().expect("ToastProvider");
     let is_leader = team.created_by == me;
-    // The leader and the team's coaches manage invite links (M148); the
-    // server checks the same (`require_leader_or_coach`).
-    let can_invite = is_leader
-        || members
-            .iter()
-            .any(|m| m.user_id == me && m.roster_type == "coach");
+    // A coach of the team (M160 item 3).
+    let is_coach = members
+        .iter()
+        .any(|m| m.user_id == me && m.roster_type == "coach");
+    // The leader and the team's coaches manage invite links (M148), place
+    // players and answer join requests (M160 item 3); the server checks the
+    // same (`require_leader_or_coach`). Team info, kick, hand-over and
+    // deletion stay with the leader.
+    let can_manage = is_leader || is_coach;
     let leader_name = members
         .iter()
         .find(|m| m.user_id == team.created_by)
@@ -626,7 +755,9 @@ fn TeamView(
                     toast.push.run(Toast::success(what));
                     reload.run(());
                 }
-                Err(e) => toast.push.run(Toast::error(e.to_string())),
+                Err(e) => toast
+                    .push
+                    .run(Toast::error(crate::models::utils::error_text(&e))),
             }
         });
     });
@@ -642,7 +773,9 @@ fn TeamView(
                         .run(Toast::success(format!("{name} was removed from the team")));
                     reload.run(());
                 }
-                Err(e) => toast.push.run(Toast::error(e.to_string())),
+                Err(e) => toast
+                    .push
+                    .run(Toast::error(crate::models::utils::error_text(&e))),
             }
         });
     });
@@ -671,15 +804,28 @@ fn TeamView(
                 {
                     #[cfg(feature = "hydrate")]
                     if let Some(w) = web_sys::window() {
-                        let _ = w.location().set_href("/team/roster");
+                        let _ = w.location().set_href("/team/dashboard");
                     }
                 }
-                Err(e) => toast.push.run(Toast::error(e.to_string())),
+                Err(e) => toast
+                    .push
+                    .run(Toast::error(crate::models::utils::error_text(&e))),
             }
         });
     });
 
     let me_row = StoredValue::new(me.clone());
+    let created_by_row = StoredValue::new(team.created_by.clone());
+    // The positions the leader currently starts in: a coach gets no
+    // "Start as X" for those (M160 item 3 fix 1 — the server refuses to
+    // bench the leader, so the menu does not offer it).
+    let leader_starts: Vec<Role> = groups
+        .starters
+        .iter()
+        .flatten()
+        .filter(|s| s.user_id == created_by_row.get_value())
+        .filter_map(|s| Role::parse(&s.role))
+        .collect();
     let row = move |m: Option<TeamMember>, position: Option<Role>| -> AnyView {
         match m {
             None => view! {
@@ -691,7 +837,13 @@ fn TeamView(
             .into_any(),
             Some(m) => {
                 let is_self = m.user_id == me_row.get_value();
-                let items = member_actions(&m, is_self);
+                // A coach gets the menu on plain members' and substitutes'
+                // rows only — never on the leader's row, never on a coach's
+                // row (the server refuses those moves, `may_set_place`).
+                let target_is_leader = m.user_id == created_by_row.get_value();
+                let show_actions =
+                    can_manage && (is_leader || (!target_is_leader && m.roster_type != "coach"));
+                let items = member_actions(&m, is_self, is_leader, &leader_starts);
                 let uid = m.user_id.clone();
                 let uname = m.username.clone();
                 let card_href = format!("/team/player/{}", m.user_id);
@@ -710,7 +862,7 @@ fn TeamView(
                                 </span>
                             </span>
                         </span>
-                        {is_leader.then(|| view! {
+                        {show_actions.then(|| view! {
                             <Menu
                                 id=menu_id
                                 label=format!("Roster actions for {uname}")
@@ -777,7 +929,6 @@ fn TeamView(
                 <span>{if is_leader { "You lead this team".to_string() } else { format!("Led by {leader_name}") }}</span>
             }
             actions=move || view! {
-                <Button href="/team/roster">"Roster and joining"</Button>
                 {if is_leader {
                     view! { <Button variant=ButtonVariant::Quiet on_click=Callback::new(move |_| edit_open.set(true))>"Edit team"</Button> }.into_any()
                 } else {
@@ -785,23 +936,35 @@ fn TeamView(
                 }}
             }
         />
-        <div class="grid gap-x-12 gap-y-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
-            <div class="flex min-w-0 flex-col gap-12">
+        {can_manage.then(|| view! { <AutoPlacedNotices reload=reload placed=res.auto_placed /> })}
+        // One column below lg reads Roster, then Invite (checklist step 2
+        // sends people there), then the rest; from lg the right column spans
+        // both rows beside Roster and the games (M160 R1d).
+        <div class="grid gap-x-12 gap-y-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)] lg:grid-rows-[auto_1fr]">
+            <div class="flex min-w-0 flex-col gap-12 lg:col-start-1 lg:row-start-1">
                 <section aria-labelledby="roster-h" data-roster>
-                    <SectionHeader title="Roster" id="roster-h" meta=if is_leader { "Use a player's actions to start, bench or make them coach." } else { "The leader places players." } />
+                    <SectionHeader title="Roster" id="roster-h" meta=if is_leader {
+                        "Use a player's actions to start, bench or make them coach."
+                    } else if is_coach {
+                        "Use a player's actions to start or bench them. The leader makes coaches and removes players."
+                    } else {
+                        "The leader and the team's coaches place players."
+                    } />
                     <h3 id="roster-starters" class="mb-2 font-display text-heading font-semibold text-primary">"Starting five"</h3>
                     <ul aria-labelledby="roster-starters" class="border-b border-rule" data-roster-group="starters">{starters_view}</ul>
                     {group_list("Substitutes", "substitutes", groups.substitutes.clone(), "No one on the bench. Substitutes play when needed and see everything the team does.")}
                     {group_list("Coaches", "coaches", groups.coaches.clone(), "No coach on the roster yet.")}
                     {(!unplaced.is_empty()).then(|| group_list("Not placed yet", "unplaced", unplaced.clone(), ""))}
                 </section>
+            </div>
+            <div class="flex min-w-0 flex-col gap-12 lg:col-start-2 lg:row-span-2 lg:row-start-1">
+                {can_manage.then(|| view! { <InvitePlayers team_name=team.name.clone() is_leader=is_leader invites=res.invites /> })}
+                {can_manage.then(|| view! { <JoinRequests reload=reload requests=res.requests /> })}
+                <TeamNotes notes=res.notes />
+            </div>
+            <div class="flex min-w-0 flex-col gap-12 lg:col-start-1 lg:row-start-2">
                 <RecentGames games=res.games />
                 <PoolGaps gaps=res.gaps />
-            </div>
-            <div class="flex min-w-0 flex-col gap-12">
-                {can_invite.then(|| view! { <InvitePlayers team_name=team.name.clone() is_leader=is_leader invites=res.invites /> })}
-                {is_leader.then(|| view! { <JoinRequests reload=reload requests=res.requests /> })}
-                <TeamNotes notes=res.notes />
             </div>
         </div>
         {is_leader.then(|| view! { <EditTeam open=edit_open name=team.name.clone() team_region=team.region.clone() reload=reload /> })}
@@ -853,7 +1016,7 @@ fn EditTeam(
                     toast.push.run(Toast::success("Team saved"));
                     reload.run(());
                 }
-                Err(e) => error.set(Some(e.to_string())),
+                Err(e) => error.set(Some(crate::models::utils::error_text(&e))),
             }
         });
     });
@@ -890,7 +1053,8 @@ fn EditTeam(
 #[component]
 fn InvitePlayers(
     team_name: String,
-    /// The viewer leads the team (a coach does not place the new player).
+    /// The viewer leads the team (a coach sees the same panel with the
+    /// coach wording; both can place the new player, M160 item 3).
     is_leader: bool,
     invites: Resource<Result<(String, Vec<Invite>), ServerFnError>>,
 ) -> impl IntoView {
@@ -956,15 +1120,15 @@ fn InvitePlayers(
     let placed_by = if is_leader {
         "until you place them"
     } else {
-        "until the leader places them"
+        "until you or the leader place them"
     };
     let position_hint = if is_leader {
         "Shown on the roster; you still place the player."
     } else {
-        "Shown on the roster; the leader still places the player."
+        "Shown on the roster; you or the leader still place the player."
     };
     view! {
-        <section aria-labelledby="invite-h" data-team-invites>
+        <section id="invite" aria-labelledby="invite-h" data-team-invites class="scroll-mt-20">
             <SectionHeader title="Invite a player" id="invite-h" />
             <p class="mb-4 text-body text-secondary">{format!("A link that signs a new player up straight into {team_name}. They start as \u{201c}not placed yet\u{201d} {placed_by}.")}</p>
             <div class="grid grid-cols-2 gap-4">
@@ -1127,6 +1291,71 @@ fn invite_link(code: &str) -> String {
     format!("/auth/register?invite={code}")
 }
 
+/// M160: one notice per member an invite link placed in an open starter
+/// slot, for the leader and coaches: keep the placement or undo it (the
+/// member moves to "Not placed yet"). Nothing shows when there is none.
+#[component]
+fn AutoPlacedNotices(
+    reload: Callback<()>,
+    placed: Resource<Result<Vec<AutoPlaced>, ServerFnError>>,
+) -> impl IntoView {
+    let toast = use_context::<ToastContext>().expect("ToastProvider");
+    let answer = Callback::new(
+        move |(id, name, label, undo): (String, String, String, bool)| {
+            leptos::task::spawn_local(async move {
+                match answer_auto_placed(id, undo).await {
+                    Ok(()) => {
+                        toast.push.run(Toast::success(if undo {
+                            format!("{name} moved to Not placed yet")
+                        } else {
+                            format!("{name} stays {label} starter")
+                        }));
+                        placed.refetch();
+                        reload.run(());
+                    }
+                    Err(e) => {
+                        toast
+                            .push
+                            .run(Toast::error(crate::models::utils::error_text(&e)));
+                        placed.refetch();
+                    }
+                }
+            });
+        },
+    );
+    view! {
+        <Suspense fallback=|| ()>
+            {move || placed.get().map(|r| {
+                let list = r.unwrap_or_default();
+                if list.is_empty() {
+                    return ().into_any();
+                }
+                view! {
+                    <div class="mb-8 flex flex-col gap-3" data-auto-placed>
+                        {list.into_iter().map(|p| {
+                            let label = Role::parse(&p.role).map(|r| r.label()).unwrap_or("").to_string();
+                            let (uid_undo, uid_keep) = (p.user_id.clone(), p.user_id.clone());
+                            let (name_undo, name_keep) = (p.username.clone(), p.username.clone());
+                            let (label_undo, label_keep) = (label.clone(), label.clone());
+                            view! {
+                                <Callout>
+                                    <div class="flex flex-wrap items-center justify-between gap-3" data-auto-placed-row=p.user_id.clone()>
+                                        <p class="text-body text-primary">{format!("{} joined as {label} starter.", p.username)}</p>
+                                        <span class="flex gap-2">
+                                            <Button size=ButtonSize::Touch variant=ButtonVariant::Quiet on_click=Callback::new(move |_| answer.run((uid_undo.clone(), name_undo.clone(), label_undo.clone(), true)))>"Undo"</Button>
+                                            <Button size=ButtonSize::Touch on_click=Callback::new(move |_| answer.run((uid_keep.clone(), name_keep.clone(), label_keep.clone(), false)))>"Keep"</Button>
+                                        </span>
+                                    </div>
+                                </Callout>
+                            }
+                        }).collect_view()}
+                    </div>
+                }.into_any()
+            })}
+        </Suspense>
+    }
+}
+
 #[component]
 fn JoinRequests(
     reload: Callback<()>,
@@ -1145,7 +1374,9 @@ fn JoinRequests(
                     requests.refetch();
                     reload.run(());
                 }
-                Err(e) => toast.push.run(Toast::error(e.to_string())),
+                Err(e) => toast
+                    .push
+                    .run(Toast::error(crate::models::utils::error_text(&e))),
             }
         });
     });
@@ -1156,7 +1387,7 @@ fn JoinRequests(
                 {move || requests.get().map(|r| {
                     let list = r.unwrap_or_default();
                     if list.is_empty() {
-                        view! { <p class="text-body text-secondary">"No requests waiting. Players ask to join from the roster page; their requests appear here."</p> }.into_any()
+                        view! { <p class="text-body text-secondary">"No requests waiting. Players ask to join from the team page; their requests appear here."</p> }.into_any()
                     } else {
                         view! {
                             <ul class="border-b border-rule">
@@ -1207,7 +1438,9 @@ fn TeamNotes(notes: Resource<Result<Vec<TeamNote>, ServerFnError>>) -> impl Into
                     draft.set(String::new());
                     notes.refetch();
                 }
-                Err(e) => toast.push.run(Toast::error(e.to_string())),
+                Err(e) => toast
+                    .push
+                    .run(Toast::error(crate::models::utils::error_text(&e))),
             }
             adding.set(false);
         });
@@ -1227,13 +1460,17 @@ fn TeamNotes(notes: Resource<Result<Vec<TeamNote>, ServerFnError>>) -> impl Into
                             leptos::task::spawn_local(async move {
                                 match undo_note_edit(id).await {
                                     Ok(()) => notes.refetch(),
-                                    Err(e) => toast.push.run(Toast::error(e.to_string())),
+                                    Err(e) => toast
+                                        .push
+                                        .run(Toast::error(crate::models::utils::error_text(&e))),
                                 }
                             });
                         }),
                     ));
                 }
-                Err(e) => toast.push.run(Toast::error(e.to_string())),
+                Err(e) => toast
+                    .push
+                    .run(Toast::error(crate::models::utils::error_text(&e))),
             }
         });
     });
@@ -1250,13 +1487,17 @@ fn TeamNotes(notes: Resource<Result<Vec<TeamNote>, ServerFnError>>) -> impl Into
                             leptos::task::spawn_local(async move {
                                 match restore_note(id).await {
                                     Ok(()) => notes.refetch(),
-                                    Err(e) => toast.push.run(Toast::error(e.to_string())),
+                                    Err(e) => toast
+                                        .push
+                                        .run(Toast::error(crate::models::utils::error_text(&e))),
                                 }
                             });
                         }),
                     ));
                 }
-                Err(e) => toast.push.run(Toast::error(e.to_string())),
+                Err(e) => toast
+                    .push
+                    .run(Toast::error(crate::models::utils::error_text(&e))),
             }
         });
     });
@@ -1264,7 +1505,9 @@ fn TeamNotes(notes: Resource<Result<Vec<TeamNote>, ServerFnError>>) -> impl Into
         leptos::task::spawn_local(async move {
             match toggle_note_pin(id, pinned).await {
                 Ok(()) => notes.refetch(),
-                Err(e) => toast.push.run(Toast::error(e.to_string())),
+                Err(e) => toast
+                    .push
+                    .run(Toast::error(crate::models::utils::error_text(&e))),
             }
         });
     });
@@ -1476,12 +1719,51 @@ mod tests {
 
     #[test]
     fn leader_actions_skip_the_current_place() {
-        let items = member_actions(&m("a", "mid", "starter"), false);
+        let items = member_actions(&m("a", "mid", "starter"), false, true, &[]);
         let ids: Vec<&str> = items.iter().map(|i| i.id.as_str()).collect();
         assert!(!ids.contains(&"mid"));
         assert!(ids.contains(&"top") && ids.contains(&"substitute") && ids.contains(&"coach"));
         assert_eq!(ids.last(), Some(&"kick"));
-        let own = member_actions(&m("a", "unassigned", "member"), true);
+        let own = member_actions(&m("a", "unassigned", "member"), true, true, &[]);
         assert!(!own.iter().any(|i| i.id == "kick" || i.id == "member"));
+    }
+
+    #[test]
+    fn coach_actions_have_no_coach_lead_or_kick() {
+        // M160 item 3: a coach places players but never makes a coach,
+        // hands over leadership or kicks (those stay with the leader).
+        let items = member_actions(&m("a", "mid", "starter"), false, false, &[]);
+        let ids: Vec<&str> = items.iter().map(|i| i.id.as_str()).collect();
+        assert!(ids.contains(&"top") && ids.contains(&"substitute") && ids.contains(&"member"));
+        assert!(!ids.contains(&"coach") && !ids.contains(&"lead") && !ids.contains(&"kick"));
+        // On the leader's or a coach's row the menu is not shown at all
+        // (the `row` closure's `show_actions`), so the server's
+        // `may_set_place` refusal is the second line of defence.
+    }
+
+    #[test]
+    fn coach_actions_hide_the_leaders_starting_positions() {
+        // M160 item 3 fix 1: the leader starts at mid, so a coach's menu
+        // has no "Start as Mid" (the server's `assign_to_slot` refuses to
+        // bench the leader); the other positions stay available.
+        let leader_starts = vec![Role::Mid];
+        let items = member_actions(
+            &m("a", "unassigned", "member"),
+            false,
+            false,
+            &leader_starts,
+        );
+        let ids: Vec<&str> = items.iter().map(|i| i.id.as_str()).collect();
+        assert!(!ids.contains(&"mid"));
+        assert!(
+            ids.contains(&"top")
+                && ids.contains(&"jungle")
+                && ids.contains(&"bot")
+                && ids.contains(&"support")
+        );
+        // The leader's own menu is unaffected.
+        let items = member_actions(&m("a", "unassigned", "member"), false, true, &leader_starts);
+        let ids: Vec<&str> = items.iter().map(|i| i.id.as_str()).collect();
+        assert!(ids.contains(&"mid"));
     }
 }

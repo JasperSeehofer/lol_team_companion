@@ -125,11 +125,20 @@ pub async fn register_action(
     };
 
     // A team-bound invite: the account joins that team, a member not placed
-    // yet. The account exists either way; if joining fails (the team was
+    // yet, or the starter at the invite's position when that slot is open
+    // (M160; the leader and coaches see it on the team page). The page
+    // hard-navigates to Home at once, so the joiner gets no message here.
+    // The account exists either way; if joining fails (the team was
     // deleted a moment ago), the welcome offers to create or join a team.
     if grant.team_id.is_some() {
-        if let Err(e) = db::join_team_from_invite(&db, &user_id, &grant).await {
-            tracing::warn!(user = %user_id, error = %e, "could not join the invite's team");
+        match db::join_team_from_invite(&db, &user_id, &grant).await {
+            Ok(Some(role)) => {
+                tracing::info!(user = %user_id, %role, "placed in an open starter slot by the invite");
+            }
+            Ok(None) => {}
+            Err(e) => {
+                tracing::warn!(user = %user_id, error = %e, "could not join the invite's team");
+            }
         }
     }
 
@@ -182,7 +191,8 @@ pub async fn preview_invite(invite_code: String) -> Result<InvitePreview, Server
 }
 
 /// A signed-in account without a team uses a team invite: it joins that
-/// team (a member not placed yet). Refused without using the code when the
+/// team (a member not placed yet, or the open starter slot at the code's
+/// position). Refused without using the code when the
 /// account is already in a team. Returns where to go next.
 #[server]
 pub async fn join_with_team_invite(invite_code: String) -> Result<String, ServerFnError> {
@@ -191,10 +201,15 @@ pub async fn join_with_team_invite(invite_code: String) -> Result<String, Server
 
     let ctx = authz::authed().await?;
     authz::rate_limit_user(Bucket::TeamInvite, &ctx.user)?;
-    let team = db::redeem_team_invite(&ctx.db, &ctx.user.id, &invite_code)
+    let joined = db::redeem_team_invite(&ctx.db, &ctx.user.id, &invite_code)
         .await
         .map_err(authz::server_err)?;
-    tracing::info!(user = %ctx.user.id, team = %team, "joined a team with an invite");
+    tracing::info!(
+        user = %ctx.user.id,
+        team = %joined.team_id,
+        auto_placed = ?joined.auto_placed,
+        "joined a team with an invite"
+    );
     Ok("/".to_string())
 }
 

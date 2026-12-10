@@ -272,9 +272,10 @@ pub async fn is_team_coach(db: &Surreal<Db>, user_id: &str, team_id: &str) -> Db
     Ok(row.is_some())
 }
 
-/// Who may create, list and disable the team's invite links (M148): a member
-/// of the team who leads it or is one of its coaches. Placing players,
-/// answering join requests and editing the team stay with the leader.
+/// Who may create, list and disable the team's invite links (M148) and, since
+/// M160 item 3, place players and answer join requests: a member of the team
+/// who leads it or is one of its coaches. Editing the team, kicking,
+/// hand-over and deletion stay with the leader.
 pub async fn is_team_leader_or_coach(
     db: &Surreal<Db>,
     user_id: &str,
@@ -978,15 +979,26 @@ pub async fn team_invite_name(db: &Surreal<Db>, code: &str) -> DbResult<Option<S
 }
 
 /// Put a newly registered account into the team its invite names (a member
-/// not placed yet, at the invite's position if any).
+/// not placed yet, at the invite's position if any). When the invite names
+/// one of the five positions and that starter slot is open, the account is
+/// placed there instead and `auto_placed_at` is set, so the leader and
+/// coaches can confirm or undo it (M160). Returns the position key when the
+/// account was placed in the starting five this way.
 pub async fn join_team_from_invite(
     db: &Surreal<Db>,
     user_id: &str,
     grant: &InviteGrant,
-) -> DbResult<()> {
+) -> DbResult<Option<String>> {
     let Some(team_id) = grant.team_id.as_deref() else {
-        return Ok(());
+        return Ok(None);
     };
+    let role = grant
+        .position
+        .clone()
+        .unwrap_or_else(|| "unassigned".to_string());
+    // Only a stored position key (top, jungle, mid, bot, support) can open a
+    // starter slot; "unassigned" or any other spelling stays "not placed yet".
+    let is_role = crate::components::ui::Role::parse(&role).map(|r| r.key()) == Some(role.as_str());
     // Under the lock that team deletion also takes: the team must still
     // exist (a `record<team>` link does not check that), or the account
     // would be a member of a team that is gone (M10 review).
@@ -999,40 +1011,61 @@ pub async fn join_team_from_invite(
     if ids.is_empty() {
         return Err(DbError::NotFound);
     }
-    db.query(
-        "CREATE team_member SET team = type::record('team', $team_key), \
-             user = type::record('user', $user_key), role = $role, roster_type = 'member'",
-    )
-    .bind(("team_key", record_key(team_id, "team")))
-    .bind(("user_key", record_key(user_id, "user")))
-    .bind((
-        "role",
-        grant
-            .position
-            .clone()
-            .unwrap_or_else(|| "unassigned".to_string()),
-    ))
-    .await?
-    .check()
-    .map_err(|e| {
+    let r = db
+        .query(
+            "BEGIN TRANSACTION; \
+             LET $open = $is_role AND (array::len((SELECT id FROM team_member \
+                 WHERE team = type::record('team', $team_key) AND role = $role \
+                 AND roster_type = 'starter')) = 0); \
+             CREATE team_member SET team = type::record('team', $team_key), \
+                 user = type::record('user', $user_key), role = $role, roster_type = 'member'; \
+             IF $open { UPDATE team_member SET roster_type = 'starter', auto_placed_at = time::now() \
+                 WHERE team = type::record('team', $team_key) AND user = type::record('user', $user_key) }; \
+             RETURN $open; \
+             COMMIT TRANSACTION;",
+        )
+        .bind(("team_key", record_key(team_id, "team")))
+        .bind(("user_key", record_key(user_id, "user")))
+        .bind(("role", role.clone()))
+        .bind(("is_role", is_role))
+        .await?;
+    let mut r = check_tx(r).map_err(|e| {
         if e.to_string().contains("team_member_user_unique") {
             DbError::Invalid("You already belong to a team.".into())
         } else {
-            DbError::Surreal(e)
+            e
         }
     })?;
-    Ok(())
+    // Statements: BEGIN 0, LET 1, CREATE 2, IF 3, RETURN 4.
+    let placed: Option<bool> = r.take(4)?;
+    Ok(placed.unwrap_or(false).then_some(role))
+}
+
+/// A team-bound code redeemed by [`redeem_team_invite`]: the team joined,
+/// and the position key when the account was placed in that open starter
+/// slot automatically (M160).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TeamInviteJoin {
+    pub team_id: String,
+    pub auto_placed: Option<String>,
 }
 
 /// A signed-in account without a team uses a team-bound code: one use is
 /// taken and the account joins that team, in one transaction. Refused,
 /// without taking a use, when the account already belongs to a team or the
 /// code is not a usable team code (plain codes only open registration).
-/// Returns the team id.
-pub async fn redeem_team_invite(db: &Surreal<Db>, user_id: &str, code: &str) -> DbResult<String> {
+/// Like [`join_team_from_invite`], an open starter slot at the code's
+/// position is taken automatically (in the same transaction).
+pub async fn redeem_team_invite(
+    db: &Surreal<Db>,
+    user_id: &str,
+    code: &str,
+) -> DbResult<TeamInviteJoin> {
     #[derive(Debug, Deserialize, SurrealValue)]
     struct Joined {
         team: RecordId,
+        role: String,
+        open: bool,
     }
     let code = normalize_invite_code(code);
     if code.is_empty() {
@@ -1048,13 +1081,25 @@ pub async fn redeem_team_invite(db: &Surreal<Db>, user_id: &str, code: &str) -> 
                  WHERE code = $code AND team != NONE AND disabled = false AND uses < max_uses \
                  AND (expires_at = NONE OR expires_at > time::now()) RETURN AFTER)[0]; \
              IF $inv = NONE { THROW 'BAD_CODE' }; \
+             LET $role = $inv.position ?? 'unassigned'; \
+             LET $open = ($role IN $positions) AND (array::len((SELECT id FROM team_member \
+                 WHERE team = $inv.team AND role = $role AND roster_type = 'starter')) = 0); \
              CREATE team_member SET team = $inv.team, user = type::record('user', $user_key), \
-                 role = $inv.position ?? 'unassigned', roster_type = 'member'; \
-             RETURN { team: $inv.team }; \
+                 role = $role, roster_type = 'member'; \
+             IF $open { UPDATE team_member SET roster_type = 'starter', auto_placed_at = time::now() \
+                 WHERE team = $inv.team AND user = type::record('user', $user_key) }; \
+             RETURN { team: $inv.team, role: $role, open: $open }; \
              COMMIT TRANSACTION;",
         )
         .bind(("user_key", record_key(user_id, "user")))
         .bind(("code", code))
+        .bind((
+            "positions",
+            crate::components::ui::Role::ALL
+                .iter()
+                .map(|r| r.key().to_string())
+                .collect::<Vec<String>>(),
+        ))
         .await?;
     let mut r = match check_tx(r) {
         Ok(r) => r,
@@ -1071,10 +1116,13 @@ pub async fn redeem_team_invite(db: &Surreal<Db>, user_id: &str, code: &str) -> 
             })
         }
     };
-    // Statements: BEGIN 0, IF 1, LET 2, IF 3, CREATE 4, RETURN 5.
-    let joined: Option<Joined> = r.take(5)?;
+    // Statements: BEGIN 0, IF 1, LET 2, IF 3, LET 4, LET 5, CREATE 6, IF 7, RETURN 8.
+    let joined: Option<Joined> = r.take(8)?;
     joined
-        .map(|j| j.team.to_sql())
+        .map(|j| TeamInviteJoin {
+            team_id: j.team.to_sql(),
+            auto_placed: j.open.then_some(j.role),
+        })
         .ok_or_else(|| DbError::Other("team invite: no team returned".into()))
 }
 
@@ -1090,6 +1138,84 @@ pub async fn release_invite(db: &Surreal<Db>, code: &str) -> DbResult<()> {
         .bind(("code", normalize_invite_code(code)))
         .await?
         .check()?;
+    Ok(())
+}
+
+/// A member of the team placed in the starting five by their invite link
+/// whom the leader or a coach has not confirmed or undone yet (M160).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutoPlacedMember {
+    pub user_id: String,
+    pub username: String,
+    pub role: String,
+}
+
+/// The team's members placed automatically by their invite link and not
+/// confirmed yet, oldest first. Team-scoped: another team's id lists only
+/// that team's rows.
+pub async fn list_auto_placed(db: &Surreal<Db>, team_id: &str) -> DbResult<Vec<AutoPlacedMember>> {
+    #[derive(Debug, Deserialize, SurrealValue)]
+    struct DbAutoPlaced {
+        user: RecordId,
+        username: Option<String>,
+        role: String,
+        // Selected because the query orders by it (SurrealDB needs ORDER BY
+        // fields in the projection); not shown.
+        #[allow(dead_code)]
+        auto_placed_at: Datetime,
+    }
+    let mut r = db
+        .query(
+            "SELECT user, user.username AS username, role, auto_placed_at FROM team_member \
+             WHERE team = type::record('team', $team_key) AND auto_placed_at != NONE \
+             ORDER BY auto_placed_at ASC",
+        )
+        .bind(("team_key", record_key(team_id, "team")))
+        .await?;
+    let rows: Vec<DbAutoPlaced> = r.take(0)?;
+    Ok(rows
+        .into_iter()
+        .map(|row| AutoPlacedMember {
+            user_id: row.user.to_sql(),
+            username: row.username.unwrap_or_default(),
+            role: row.role,
+        })
+        .collect())
+}
+
+/// The leader or a coach answers an automatic placement: `undo` moves the
+/// member to "not placed yet", otherwise the placement is kept. Either way
+/// the mark is cleared. Only a member of `team_id` who was placed
+/// automatically and not answered yet can be changed; anyone else (the
+/// leader, a member placed by hand, another team's member) is `NotFound`.
+/// Undo also needs the member to still be a starter and not the leader, in
+/// the same guarded UPDATE (every place or leadership change clears the mark
+/// too, so a stale notice can never demote a coach or the leader).
+pub async fn clear_auto_placed(
+    db: &Surreal<Db>,
+    team_id: &str,
+    user_id: &str,
+    undo: bool,
+) -> DbResult<()> {
+    let sql = if undo {
+        "UPDATE team_member SET roster_type = 'member', auto_placed_at = NONE \
+         WHERE team = type::record('team', $team_key) AND user = type::record('user', $user_key) \
+         AND auto_placed_at != NONE AND roster_type = 'starter' \
+         AND user != type::record('team', $team_key).created_by RETURN AFTER"
+    } else {
+        "UPDATE team_member SET auto_placed_at = NONE \
+         WHERE team = type::record('team', $team_key) AND user = type::record('user', $user_key) \
+         AND auto_placed_at != NONE RETURN AFTER"
+    };
+    let mut r = db
+        .query(sql)
+        .bind(("team_key", record_key(team_id, "team")))
+        .bind(("user_key", record_key(user_id, "user")))
+        .await?;
+    let rows: Vec<IdRecord> = r.take(0)?;
+    if rows.is_empty() {
+        return Err(DbError::NotFound);
+    }
     Ok(())
 }
 
@@ -1828,11 +1954,18 @@ pub async fn count_pending_join_requests(db: &Surreal<Db>, team_id: &str) -> DbR
     Ok(row.map(|c| c.n as usize).unwrap_or(0))
 }
 
+/// Start `user_id` in `role`, benching whoever currently starts there. With
+/// `protect_leader` (a coach placing someone, M160 item 3) the same
+/// transaction refuses to bench the team's leader, so a coach can never
+/// displace the leader by taking their position: the guard runs before the
+/// demote UPDATE, inside the BEGIN/COMMIT, so there is no check-then-write
+/// race. The leader's own calls pass `false`.
 pub async fn assign_to_slot(
     db: &Surreal<Db>,
     team_id: &str,
     user_id: &str,
     role: &str,
+    protect_leader: bool,
 ) -> DbResult<()> {
     // Bench the current starter for that role and promote this member in one
     // transaction, so a role never ends up with two starters or none.
@@ -1843,16 +1976,22 @@ pub async fn assign_to_slot(
         .query(
             "BEGIN TRANSACTION; \
              IF array::len((SELECT id FROM team_member WHERE team = type::record('team', $team_key) AND user = type::record('user', $user_key))) = 0 { THROW 'NOT_MEMBER' }; \
-             UPDATE team_member SET roster_type = 'substitute' WHERE team = type::record('team', $team_key) AND role = $role AND roster_type = 'starter'; \
-             UPDATE team_member SET role = $role, roster_type = 'starter' WHERE team = type::record('team', $team_key) AND user = type::record('user', $user_key); \
+             IF $protect_leader AND array::len((SELECT id FROM team_member WHERE team = type::record('team', $team_key) AND role = $role AND roster_type = 'starter' AND user = type::record('team', $team_key).created_by)) > 0 { THROW 'LEADER_ONLY' }; \
+             UPDATE team_member SET roster_type = 'substitute', auto_placed_at = NONE WHERE team = type::record('team', $team_key) AND role = $role AND roster_type = 'starter'; \
+             UPDATE team_member SET role = $role, roster_type = 'starter', auto_placed_at = NONE WHERE team = type::record('team', $team_key) AND user = type::record('user', $user_key); \
              COMMIT TRANSACTION;",
         )
         .bind(("team_key", record_key(team_id, "team")))
         .bind(("user_key", record_key(user_id, "user")))
         .bind(("role", role.to_string()))
+        .bind(("protect_leader", protect_leader))
         .await?;
     match check_tx(response) {
         Err(e) if thrown_tag(&e).as_deref() == Some("NOT_MEMBER") => Err(DbError::NotFound),
+        // The same user-facing refusal the authz LEADER_ONLY path gives.
+        Err(e) if thrown_tag(&e).as_deref() == Some("LEADER_ONLY") => Err(DbError::Invalid(
+            crate::server::authz::LEADER_ONLY.to_string(),
+        )),
         other => other.map(|_| ()),
     }
 }
@@ -1892,9 +2031,9 @@ pub async fn set_member_place(
     place: RosterPlace,
 ) -> DbResult<()> {
     let query = if place == RosterPlace::Coach {
-        "UPDATE team_member SET roster_type = $place, role = 'unassigned' WHERE team = type::record('team', $team_key) AND user = type::record('user', $user_key) RETURN id"
+        "UPDATE team_member SET roster_type = $place, role = 'unassigned', auto_placed_at = NONE WHERE team = type::record('team', $team_key) AND user = type::record('user', $user_key) RETURN id"
     } else {
-        "UPDATE team_member SET roster_type = $place WHERE team = type::record('team', $team_key) AND user = type::record('user', $user_key) RETURN id"
+        "UPDATE team_member SET roster_type = $place, auto_placed_at = NONE WHERE team = type::record('team', $team_key) AND user = type::record('user', $user_key) RETURN id"
     };
     let mut r = db
         .query(query)
