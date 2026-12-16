@@ -274,19 +274,6 @@ fn format_duration(secs: i32) -> String {
     format!("{}:{:02}", secs / 60, secs % 60)
 }
 
-fn queue_label(queue_id: i32) -> &'static str {
-    match queue_id {
-        420 => "Solo/Duo",
-        440 => "Flex",
-        450 => "ARAM",
-        400 => "Normal draft",
-        430 => "Normal blind",
-        490 => "Quickplay",
-        700 => "Clash",
-        _ => "Other queue",
-    }
-}
-
 #[component]
 pub fn StatsPage() -> impl IntoView {
     let toast = use_context::<ToastContext>().expect("ToastProvider");
@@ -431,7 +418,7 @@ fn StatsBody(
                             <li class="grid grid-cols-[1.5rem_minmax(0,1fr)] gap-x-3 gap-y-1 border-t border-rule py-3 sm:grid-cols-[1.5rem_12rem_minmax(0,1fr)]">
                                 <span class="pt-0.5"><ResultGlyph result=GameResult::from_win(g.win) size=GlyphSize::Sm /></span>
                                 <span class="text-label text-secondary">
-                                    <A href=href attr:class="font-medium text-primary underline decoration-outline underline-offset-4 hover:decoration-accent">{queue_label(g.queue_id)}</A>
+                                    <A href=href attr:class="font-medium text-primary underline decoration-outline underline-offset-4 hover:decoration-accent">{crate::models::match_data::queue_label(g.queue_id)}</A>
                                     <span class="figures block text-caption text-muted">
                                         {g.game_end.clone().map(|d| view! { <LocalTime iso=d /> })}
                                         {format!(" \u{00b7} {}", format_duration(g.game_duration))}

@@ -1,22 +1,26 @@
 //! My games: the personal layer's game page (it replaces the old solo
 //! dashboard). Ranked standing, goals, the latest synced games with links to
 //! the match detail, LP history and champion trends with date filters. All
-//! from the user's own synced games; syncing goes through the shared Riot
-//! budget and a one-minute cooldown, and the page says so.
+//! from the user's own synced games. Opening the page syncs them when the
+//! last sync is more than ten minutes old (M311, `components::solo_sync`);
+//! the button syncs now. Both go through the shared Riot budget and a
+//! one-minute cooldown, and the page says so.
 
 use leptos::prelude::*;
 use leptos_router::components::A;
 
 use crate::components::local_time::{LocalTime, TimeStyle};
+use crate::components::solo_sync::{follow_sync, SoloSyncNotice, SyncSignal};
 use crate::components::ui::{
     AvatarSize, Badge, BadgeTone, Button, ButtonSize, ButtonVariant, Callout, CalloutTone,
     ChampionAvatar, EmptySize, EmptyState, Field, GameResult, GlyphSize, InputKind, PageHeader,
-    PageShell, ReadoutSize, ResultGlyph, SectionHeader, Segment, SegmentSize, SegmentedControl,
-    Select, SelectOption, Skeleton, SkeletonGroup, SortDir, SortState, SortStatus, SortTh,
-    StatReadout, Table, Td, TextField, Th, Toast, ToastContext, Tr,
+    PageShell, ReadoutSize, ResultGlyph, Role, SectionHeader, Segment, SegmentSize, SegmentedControl,
+    RoleLabel, Select, SelectOption, Skeleton, SkeletonGroup, SortDir, SortState, SortStatus, SortTh,
+    StatReadout, Switch, Table, Td, TextField, Th, Toast, ToastContext, Tr,
 };
 use crate::models::match_data::{
-    ChampionTrend, GoalProgress, GoalProgressPayload, PlayerMatchStats, RankedSnapshot,
+    queue_label, ChampionTrend, CoreChampion, GoalProgress, GoalProgressPayload, PlayerMatchStats,
+    RankedProfile, RankedSnapshot, SoloSyncState, SoloSyncStatus,
 };
 use crate::models::user::RankedInfo;
 
@@ -26,7 +30,8 @@ pub struct MyGames {
     pub has_puuid: bool,
     pub riot_configured: bool,
     pub ranked: Option<RankedInfo>,
-    pub matches: Vec<PlayerMatchStats>,
+    /// Ranked Flex is synced too (the player's setting).
+    pub sync_flex: bool,
 }
 
 #[server]
@@ -36,7 +41,7 @@ pub async fn get_my_games() -> Result<MyGames, ServerFnError> {
     let ranked = db::get_latest_ranked_snapshot(&ctx.db, &ctx.user.id, "RANKED_SOLO_5x5")
         .await
         .map_err(authz::server_err)?;
-    let matches = db::get_solo_matches(&ctx.db, &ctx.user.id, None, 20)
+    let sync_flex = db::solo_sync_flex(&ctx.db, &ctx.user.id)
         .await
         .map_err(authz::server_err)?;
     Ok(MyGames {
@@ -48,64 +53,85 @@ pub async fn get_my_games() -> Result<MyGames, ServerFnError> {
             .is_some_and(|p| !p.is_empty()),
         riot_configured: authz::riot().is_ok_and(|r| r.is_configured()),
         ranked,
-        matches,
+        sync_flex,
     })
 }
 
-/// Sync the user's last games and ranked standing from Riot. Rate limited
-/// per IP, checked against the shared budget, then a one-minute cooldown.
+/// The user's last 20 games: ranked only, or every queue.
 #[server]
-pub async fn sync_my_games() -> Result<i32, ServerFnError> {
-    use crate::server::{authz, db, riot};
-
+pub async fn get_my_recent_games(all: bool) -> Result<Vec<PlayerMatchStats>, ServerFnError> {
+    use crate::models::match_data::{QUEUE_FLEX, QUEUE_SOLO};
+    use crate::server::{authz, db};
     let ctx = authz::authed().await?;
-    let user = &ctx.user;
-    let puuid = user
-        .riot_puuid
-        .as_deref()
-        .filter(|p| !p.is_empty())
-        .ok_or_else(|| ServerFnError::new("Link your Riot account on your profile first."))?
-        .to_string();
-    authz::rate_limit(crate::server::rate_limit::Bucket::Riot).await?;
-    let riot_client = authz::riot()?;
-    riot_client
-        .ensure_headroom(riot::MATCH_HISTORY_REQUESTS + 1)
-        .map_err(authz::server_err)?;
-    // After the budget check, so "Riot is busy" does not also start the cooldown.
-    authz::user_cooldown("solo_sync", user, std::time::Duration::from_secs(60))?;
-    let platform = riot::platform_for(&[user.riot_region.as_deref()]);
-    let matches = riot_client
-        .fetch_match_history(&puuid, None, platform)
+    let ranked = [QUEUE_SOLO, QUEUE_FLEX];
+    let queues = (!all).then_some(ranked.as_slice());
+    db::get_solo_matches(&ctx.db, &ctx.user.id, queues, 20)
+        .await
+        .map_err(authz::server_err)
+}
+
+/// Main role and core champions from the stored ranked games (M311).
+#[server]
+pub async fn get_my_ranked_profile() -> Result<RankedProfile, ServerFnError> {
+    use crate::models::match_data::{ranked_profile, PROFILE_GAMES};
+    use crate::server::{authz, data_dragon, db};
+    let ctx = authz::authed().await?;
+    let mut games = db::ranked_games(&ctx.db, &ctx.user.id, PROFILE_GAMES)
         .await
         .map_err(authz::server_err)?;
-    let count = matches.len();
-    db::store_matches_with_synced_by(&ctx.db, &user.id, matches, Some(&user.id))
-        .await
-        .map_err(authz::server_err)?;
-    let ranked = riot_client
-        .fetch_ranked_data(&puuid, platform)
-        .await
-        .map_err(authz::server_err)?;
-    for e in ranked {
-        if e.queue_type.contains("RANKED_SOLO") || e.queue_type.contains("RANKED_FLEX") {
-            db::store_ranked_snapshot(
-                &ctx.db,
-                &user.id,
-                &e.queue_type,
-                &e.tier,
-                &e.division,
-                e.lp,
-                e.wins,
-                e.losses,
-            )
-            .await
-            .map_err(authz::server_err)?;
+    // Riot's match data spells a few champions differently from the champion
+    // list the pool uses; without the list the names stay as they are.
+    if let Ok(champions) = data_dragon::champions().await {
+        for g in &mut games {
+            if let Some(id) = data_dragon::normalize_champion_name(&g.champion, &champions) {
+                g.champion = id;
+            }
         }
     }
-    db::update_last_solo_sync(&ctx.db, &user.id)
+    let pool: Vec<String> = db::get_champion_pool(&ctx.db, &ctx.user.id)
         .await
+        .map_err(authz::server_err)?
+        .into_iter()
+        .map(|e| e.champion)
+        .collect();
+    Ok(ranked_profile(&games, &pool))
+}
+
+/// Sync Ranked Flex games too, from the next sync on.
+#[server]
+pub async fn set_my_flex_sync(on: bool) -> Result<(), ServerFnError> {
+    use crate::server::{authz, db};
+    let ctx = authz::authed().await?;
+    db::set_solo_sync_flex(&ctx.db, &ctx.user.id, on)
+        .await
+        .map_err(authz::server_err)
+}
+
+/// Sync the user's games and ranked standing from Riot now (the button).
+/// Checked against the shared budget, rate limited per IP, then a one-minute
+/// cooldown it shares with the sync on visit. The games are fetched after
+/// the answer; `solo_sync_status` says how far it is.
+#[server]
+pub async fn sync_my_games() -> Result<SoloSyncStatus, ServerFnError> {
+    use crate::server::{authz, rate_limit::Bucket, riot, solo_sync};
+
+    let ctx = authz::authed().await?;
+    let player = solo_sync::player(&ctx.user)
+        .ok_or_else(|| ServerFnError::new("Link your Riot account on your profile first."))?;
+    let running = solo_sync::status(&ctx.user.id);
+    if running.is_running() {
+        return Ok(running);
+    }
+    authz::rate_limit(Bucket::Riot).await?;
+    let client = authz::riot()?;
+    client
+        .ensure_headroom(riot::SYNC_RESERVE + 3)
         .map_err(authz::server_err)?;
-    Ok(count as i32)
+    // After the budget check, so "Riot is busy" does not also start the cooldown.
+    authz::user_cooldown("solo_sync", &ctx.user, solo_sync::COOLDOWN)?;
+    solo_sync::start(&ctx.db.arc(), client, player, true)
+        .await
+        .map_err(authz::server_err)
 }
 
 /// The date filters of the LP history and champion trends.
@@ -242,29 +268,48 @@ pub fn MyGamesPage() -> impl IntoView {
     // the browser register them in the same order.
     let lp_window = RwSignal::new("30d".to_string());
     let trends_window = RwSignal::new("30d".to_string());
+    let all_queues = RwSignal::new(false);
     let res = MyResources {
         lp_window,
         history: Resource::new(move || lp_window.get(), get_my_lp_history),
         trends_window,
         trends: Resource::new(move || trends_window.get(), get_my_champion_trends),
         goals: Resource::new(|| (), |_| get_my_goals()),
+        all_queues,
+        recent: Resource::new(move || all_queues.get(), get_my_recent_games),
+        profile: Resource::new(|| (), |_| get_my_ranked_profile()),
     };
-    let syncing = RwSignal::new(false);
+    let sync_state: SyncSignal = RwSignal::new(None);
+    let refresh = Callback::new(move |_| {
+        data.refetch();
+        res.recent.refetch();
+        res.profile.refetch();
+        res.history.refetch();
+        res.trends.refetch();
+        res.goals.refetch();
+    });
+    let asking = RwSignal::new(false);
+    let syncing = Signal::derive(move || {
+        asking.get() || sync_state.get().is_some_and(|s| s.is_running())
+    });
     let sync = Callback::new(move |_| {
-        syncing.set(true);
+        asking.set(true);
         leptos::task::spawn_local(async move {
             match sync_my_games().await {
-                Ok(n) => {
-                    toast.push.run(Toast::success(format!(
-                        "Synced {n} games and your ranked standing"
-                    )));
-                    data.refetch();
+                Ok(status) => {
+                    if status.state == SoloSyncState::Done {
+                        toast.push.run(Toast::success(
+                            "No new games. Your ranked standing is up to date.",
+                        ));
+                        refresh.run(());
+                    }
+                    follow_sync(sync_state, status, refresh);
                 }
                 Err(e) => toast
                     .push
                     .run(Toast::error(crate::models::utils::error_text(&e))),
             }
-            syncing.set(false);
+            asking.set(false);
         });
     });
 
@@ -292,8 +337,9 @@ pub fn MyGamesPage() -> impl IntoView {
                 }
             />
             <p class="-mt-3 mb-6 max-w-prose text-caption text-muted">
-                "A sync reads your last 20 games and your ranked standing from Riot (about 21 requests). The server shares one request budget, so a sync can be refused for a minute; after a sync, the next one is possible a minute later."
+                "Your ranked games are synced when you open this page, at most every ten minutes: every game since the last sync, and your last 100 the first time. Sync my games does it now and adds your latest games from other queues. The server shares one request budget, so a sync can pause when Riot is busy; it goes on at your next visit."
             </p>
+            <SoloSyncNotice signal=sync_state on_done=refresh />
             <Suspense fallback=|| view! { <SkeletonGroup label="Loading your games"><Skeleton lines=6 /></SkeletonGroup> }>
                 {move || data.get().map(|r| match r {
                     Err(_) => view! { <Callout tone=CalloutTone::Danger>"Your games did not load. Reload the page in a moment."</Callout> }.into_any(),
@@ -312,6 +358,10 @@ struct MyResources {
     trends_window: RwSignal<String>,
     trends: Resource<Result<Vec<ChampionTrend>, ServerFnError>>,
     goals: Resource<Result<GoalProgressPayload, ServerFnError>>,
+    /// Show every queue in the recent games, not only ranked.
+    all_queues: RwSignal<bool>,
+    recent: Resource<Result<Vec<PlayerMatchStats>, ServerFnError>>,
+    profile: Resource<Result<RankedProfile, ServerFnError>>,
 }
 
 #[component]
@@ -331,13 +381,15 @@ fn MyGamesBody(data: MyGames, res: MyResources) -> impl IntoView {
         {notice.map(|n| view! { <div class="mb-8">{n}</div> })}
         <div class="grid gap-x-12 gap-y-12 lg:grid-cols-[minmax(0,1fr)_22rem]">
             <div class="flex min-w-0 flex-col gap-12">
-                <RecentGames matches=data.matches.clone() />
+                <RecentGames show_all=res.all_queues recent=res.recent />
                 <LpHistory window=res.lp_window history=res.history />
                 <ChampionTrends window=res.trends_window trends=res.trends />
             </div>
             <div class="flex min-w-0 flex-col gap-12">
                 <Standing ranked=data.ranked.clone() />
+                <Profile profile=res.profile />
                 <Goals goals=res.goals />
+                <SyncSettings flex=data.sync_flex />
             </div>
         </div>
     }
@@ -367,10 +419,138 @@ fn Standing(ranked: Option<RankedInfo>) -> impl IntoView {
     }
 }
 
+/// "Mid, 34 of 50 games".
+fn main_role_text(p: &RankedProfile) -> Option<String> {
+    let (position, n) = p.main_role.as_ref()?;
+    let role = Role::parse(position)?;
+    Some(format!("{}, {n} of {} games", role.label(), p.placed_games))
+}
+
+/// Main role and core pool, worked out from the last ranked games (M311),
+/// with the offer to add a core champion to the champion pool. Adding is
+/// always the player's own click.
+#[component]
+fn Profile(profile: Resource<Result<RankedProfile, ServerFnError>>) -> impl IntoView {
+    let toast = use_context::<ToastContext>().expect("ToastProvider");
+    let add = Callback::new(move |(champion, role): (String, &'static str)| {
+        leptos::task::spawn_local(async move {
+            match crate::pages::champion_pool::add_to_pool(champion.clone(), role.to_string()).await
+            {
+                Ok(()) => {
+                    toast.push.run(Toast::success(format!(
+                        "{champion} added to your champion pool"
+                    )));
+                    profile.refetch();
+                }
+                Err(e) => toast
+                    .push
+                    .run(Toast::error(crate::models::utils::error_text(&e))),
+            }
+        });
+    });
+    let row = move |c: CoreChampion| {
+        let role = c.position.as_deref().and_then(Role::parse);
+        let name = c.champion.clone();
+        let games = if c.games == 1 {
+            "1 game".to_string()
+        } else {
+            format!("{} games", c.games)
+        };
+        let offer = match (c.in_pool, role) {
+            (true, _) => {
+                view! { <span class="text-caption text-muted">"In your pool"</span> }.into_any()
+            }
+            // Without a known position there is no role to add it to.
+            (false, None) => ().into_any(),
+            (false, Some(role)) => {
+                let champion = name.clone();
+                view! {
+                    <Button
+                        size=ButtonSize::Touch
+                        on_click=Callback::new(move |_| add.run((champion.clone(), role.key())))
+                        attr:data-testid="add-core-champion"
+                        aria_label=format!("Add {name} to your champion pool as {}", role.label())
+                    >
+                        "Add to pool"
+                    </Button>
+                }
+                .into_any()
+            }
+        };
+        view! {
+            <li class="flex min-h-11 items-center gap-2 border-t border-rule py-1.5 last:border-b" data-core-champion=c.champion.clone()>
+                <ChampionAvatar name=c.champion.clone() size=AvatarSize::Xs decorative=true />
+                <span class="min-w-0 flex-1">
+                    <span class="block truncate text-body text-primary">{c.champion.clone()}</span>
+                    <span class="flex items-center gap-2 text-caption text-muted">
+                        {role.map(|role| view! { <RoleLabel role=role /> })}
+                        {games}
+                    </span>
+                </span>
+                {offer}
+            </li>
+        }
+    };
+    view! {
+        <section aria-labelledby="profile-h" data-ranked-profile>
+            <SectionHeader title="Role and core pool" id="profile-h" meta="Your last 50 ranked games" />
+            <Suspense fallback=|| view! { <SkeletonGroup label="Loading your role and core pool"><Skeleton lines=3 /></SkeletonGroup> }>
+                {move || profile.get().map(|r| {
+                    let p = r.unwrap_or_default();
+                    if p.games == 0 {
+                        return view! { <p class="text-body text-secondary">"Your main role and the champions you play most appear here once ranked games are synced."</p> }.into_any();
+                    }
+                    let main = main_role_text(&p).unwrap_or_else(|| "Not known yet: the stored games carry no position.".to_string());
+                    view! {
+                        <dl class="mb-4">
+                            <dt class="text-caption text-muted">"Main role"</dt>
+                            <dd class="text-body text-primary" data-testid="main-role">{main}</dd>
+                        </dl>
+                        <h3 class="text-caption text-muted">"Core pool: the champions behind 80% of those games, five at most"</h3>
+                        <ul class="mt-2">{p.core.into_iter().map(row).collect_view()}</ul>
+                    }.into_any()
+                })}
+            </Suspense>
+        </section>
+    }
+}
+
+/// What the sync fetches besides Ranked Solo/Duo.
+#[component]
+fn SyncSettings(flex: bool) -> impl IntoView {
+    let toast = use_context::<ToastContext>().expect("ToastProvider");
+    let checked = RwSignal::new(flex);
+    let on_change = Callback::new(move |on: bool| {
+        leptos::task::spawn_local(async move {
+            match set_my_flex_sync(on).await {
+                Ok(()) => toast.push.run(Toast::success(if on {
+                    "Flex games join the next sync"
+                } else {
+                    "Flex games are no longer synced"
+                })),
+                Err(e) => {
+                    checked.set(!on);
+                    toast
+                        .push
+                        .run(Toast::error(crate::models::utils::error_text(&e)));
+                }
+            }
+        });
+    });
+    view! {
+        <section aria-labelledby="sync-h" data-sync-settings>
+            <SectionHeader title="Sync" id="sync-h" />
+            <Switch label="Sync Ranked Flex games too" checked=checked on_change=on_change />
+            <p class="mt-2 text-caption text-muted">"Ranked Solo/Duo games are always synced. Turning this off keeps the Flex games stored so far."</p>
+        </section>
+    }
+}
+
 /// Sort keys of the recent games table.
 const RECENT_SORT: &[(&str, &str)] = &[
     ("result", "Result"),
     ("champion", "Champion"),
+    ("queue", "Queue"),
     ("kda", "K / D / A"),
     ("cs", "CS"),
     ("damage", "Damage"),
@@ -388,6 +568,7 @@ fn sort_recent(rows: &mut [PlayerMatchStats], sort: SortState) {
     crate::components::ui::sort_rows(rows, sort.dir, |a, b| match key {
         "result" => a.win.cmp(&b.win),
         "champion" => a.champion.to_lowercase().cmp(&b.champion.to_lowercase()),
+        "queue" => queue_label(a.queue_id).cmp(queue_label(b.queue_id)),
         "kda" => kda_ratio(a.kills, a.deaths, a.assists)
             .total_cmp(&kda_ratio(b.kills, b.deaths, b.assists)),
         "cs" => a.cs.cmp(&b.cs),
@@ -397,7 +578,10 @@ fn sort_recent(rows: &mut [PlayerMatchStats], sort: SortState) {
 }
 
 #[component]
-fn RecentGames(matches: Vec<PlayerMatchStats>) -> impl IntoView {
+fn RecentGames(
+    show_all: RwSignal<bool>,
+    recent: Resource<Result<Vec<PlayerMatchStats>, ServerFnError>>,
+) -> impl IntoView {
     let sort = RwSignal::new(SortState::none());
     view! {
         <section aria-labelledby="recent-h" data-my-recent>
@@ -411,53 +595,77 @@ fn RecentGames(matches: Vec<PlayerMatchStats>) -> impl IntoView {
                     })}
                 }
             />
-            {if matches.is_empty() {
-                view! { <EmptyState size=EmptySize::Compact message="No games synced yet. Link your Riot account and sync; your last 20 games appear here, each with its full scoreboard." /> }.into_any()
-            } else {
-                let rows = StoredValue::new(matches);
-                view! {
-                    <SortStatus sort=sort labels=RECENT_SORT />
-                    <Table caption="Your recent games" caption_hidden=true>
-                        <thead>
-                            <tr>
-                                <SortTh label="Result" key="result" sort=sort />
-                                <SortTh label="Champion" key="champion" sort=sort />
-                                <SortTh label="K / D / A" key="kda" sort=sort numeric=true />
-                                // Phones drop CS and damage so the table fits without a
-                                // hidden right edge (M141); the match page has them.
-                                <SortTh label="CS" key="cs" sort=sort numeric=true class="hidden md:table-cell" />
-                                <SortTh label="Damage" key="damage" sort=sort numeric=true class="hidden md:table-cell" />
-                                <Th>"Game"</Th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {move || {
-                                let mut list = rows.get_value();
-                                sort_recent(&mut list, sort.get());
-                                list.into_iter().map(|m| {
-                                    let href = format!("/match/{}", m.match_id);
-                                    view! {
-                                        <Tr>
-                                            <Td><ResultGlyph result=GameResult::from_win(m.win) size=GlyphSize::Sm /></Td>
-                                            <Td>
-                                                <span class="flex items-center gap-2">
-                                                    <ChampionAvatar name=m.champion.clone() size=AvatarSize::Xs decorative=true />
-                                                    {m.champion.clone()}
-                                                </span>
-                                            </Td>
-                                            <Td numeric=true>{crate::pages::match_detail::kda_text(m.kills, m.deaths, m.assists)}</Td>
-                                            <Td numeric=true class="hidden md:table-cell">{m.cs}</Td>
-                                            <Td numeric=true class="hidden md:table-cell">{format!("{:.1}k", m.damage as f32 / 1000.0)}</Td>
-                                            <Td><A href=href attr:class="text-primary underline decoration-outline underline-offset-4 hover:decoration-accent">"Details"</A></Td>
-                                        </Tr>
-                                    }
-                                }).collect_view()
-                            }}
-                        </tbody>
-                    </Table>
-                }.into_any()
-            }}
+            <div class="mb-3" data-testid="show-all-queues">
+                <Switch label="Show games from every queue" checked=show_all />
+            </div>
+            <SortStatus sort=sort labels=RECENT_SORT />
+            <Suspense fallback=|| view! { <SkeletonGroup label="Loading your recent games"><Skeleton lines=6 /></SkeletonGroup> }>
+                {move || recent.get().map(|r| match r {
+                    Err(_) => view! { <Callout tone=CalloutTone::Danger>"Your games did not load. Reload the page in a moment."</Callout> }.into_any(),
+                    Ok(list) if list.is_empty() => {
+                        let message = if show_all.get_untracked() {
+                            "No games synced yet. Once your Riot account is linked, your games appear here, each with its full scoreboard."
+                        } else {
+                            "No ranked games synced yet. Once your Riot account is linked, they appear here, each with its full scoreboard. Games from other queues show with the switch above."
+                        };
+                        view! { <EmptyState size=EmptySize::Compact message=message /> }.into_any()
+                    }
+                    Ok(list) => view! { <RecentTable rows=list sort=sort /> }.into_any(),
+                })}
+            </Suspense>
         </section>
+    }
+}
+
+#[component]
+fn RecentTable(rows: Vec<PlayerMatchStats>, sort: RwSignal<SortState>) -> impl IntoView {
+    let rows = StoredValue::new(rows);
+    view! {
+        <Table caption="Your recent games" caption_hidden=true>
+            <thead>
+                <tr>
+                    <SortTh label="Result" key="result" sort=sort />
+                    <SortTh label="Champion" key="champion" sort=sort />
+                    <SortTh label="Queue" key="queue" sort=sort class="hidden sm:table-cell" />
+                    <SortTh label="K / D / A" key="kda" sort=sort numeric=true />
+                    // Phones drop CS and damage so the table fits without a
+                    // hidden right edge (M141); the match page has them. The
+                    // queue moves under the champion there (M311).
+                    <SortTh label="CS" key="cs" sort=sort numeric=true class="hidden md:table-cell" />
+                    <SortTh label="Damage" key="damage" sort=sort numeric=true class="hidden md:table-cell" />
+                    <Th>"Game"</Th>
+                </tr>
+            </thead>
+            <tbody>
+                {move || {
+                    let mut list = rows.get_value();
+                    sort_recent(&mut list, sort.get());
+                    list.into_iter().map(|m| {
+                        let href = format!("/match/{}", m.match_id);
+                        let queue = queue_label(m.queue_id);
+                        view! {
+                            <Tr>
+                                <Td><ResultGlyph result=GameResult::from_win(m.win) size=GlyphSize::Sm /></Td>
+                                <Td>
+                                    <span class="flex items-center gap-2">
+                                        <ChampionAvatar name=m.champion.clone() size=AvatarSize::Xs decorative=true />
+                                        <span class="min-w-0">
+                                            {m.champion.clone()}
+                                            <span class="block text-caption text-muted sm:hidden">{queue}</span>
+                                        </span>
+                                    </span>
+                                </Td>
+                                <Td class="hidden sm:table-cell"><span data-queue>{queue}</span></Td>
+                                <Td numeric=true>{crate::pages::match_detail::kda_text(m.kills, m.deaths, m.assists)}</Td>
+                                <Td numeric=true class="hidden md:table-cell">{m.cs}</Td>
+                                <Td numeric=true class="hidden md:table-cell">{format!("{:.1}k", m.damage as f32 / 1000.0)}</Td>
+                                <Td><A href=href attr:class="text-primary underline decoration-outline underline-offset-4 hover:decoration-accent">"Details"</A></Td>
+                            </Tr>
+                        }
+                    }).collect_view()
+                }}
+            </tbody>
+        </Table>
     }
 }
 
@@ -508,7 +716,7 @@ pub fn lp_source_text(points: usize) -> String {
         n => format!("{n} points"),
     };
     format!(
-        "Source: one point each time you press Sync my games (your Solo/Duo standing at that moment). {n} in this period. Riot's game data carries no LP, so nothing is drawn before your first sync or between syncs."
+        "Source: one point per sync that found a new game, and each time you press Sync my games (your Solo/Duo standing at that moment). {n} in this period. Riot's game data carries no LP, so nothing is drawn before your first sync or between syncs."
     )
 }
 
@@ -531,9 +739,9 @@ fn LpHistory(
                     let snaps = r.unwrap_or_default();
                     if snaps.is_empty() {
                         let msg = if window.get_untracked() == "all" {
-                            "No ranked standing stored yet. Press Sync my games: each sync stores your Solo/Duo standing as one point, and the line starts from your first sync."
+                            "No ranked standing stored yet. Each sync with a new game, and each press of Sync my games, stores your Solo/Duo standing as one point; the line starts from your first sync."
                         } else {
-                            "No sync in this period. Each sync stores your Solo/Duo standing as one point; choose All to see every sync so far."
+                            "No point in this period. Each sync with a new game stores your Solo/Duo standing as one point; choose All to see every point so far."
                         };
                         return view! { <EmptyState size=EmptySize::Compact message=msg /> }.into_any();
                     }
@@ -829,6 +1037,18 @@ mod tests {
         assert!(t.contains("Sync my games"));
         assert!(t.contains("nothing is drawn before your first sync"));
         assert!(lp_source_text(3).contains("3 points"));
+    }
+
+    #[test]
+    fn the_main_role_names_its_games() {
+        let p = RankedProfile {
+            games: 50,
+            main_role: Some(("MIDDLE".into(), 34)),
+            placed_games: 48,
+            core: vec![],
+        };
+        assert_eq!(main_role_text(&p).as_deref(), Some("Mid, 34 of 48 games"));
+        assert_eq!(main_role_text(&RankedProfile::default()), None);
     }
 
     #[test]
