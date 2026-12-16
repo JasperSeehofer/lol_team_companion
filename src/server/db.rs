@@ -1229,7 +1229,13 @@ pub async fn update_user_riot(
         .strip_prefix("user:")
         .unwrap_or(&user_id)
         .to_string();
-    db.query("UPDATE type::record('user', $user_key) SET riot_puuid = $puuid, riot_summoner_name = $name")
+    // Another Riot account starts its own first sync (M311). Read before the
+    // PUUID is overwritten.
+    db.query(
+        "UPDATE type::record('user', $user_key) SET \
+         last_solo_sync = IF riot_puuid = $puuid { last_solo_sync } ELSE { NONE }, \
+         riot_puuid = $puuid, riot_summoner_name = $name",
+    )
         .bind(("user_key", user_key))
         .bind(("puuid", puuid))
         .bind(("name", summoner_name))
@@ -5957,6 +5963,221 @@ pub async fn get_should_auto_sync(db: &Surreal<Db>, user_id: &str) -> DbResult<b
 }
 
 // ---------------------------------------------------------------------------
+// Solo sync (M311): the stored ranked games and their derived block
+// ---------------------------------------------------------------------------
+
+/// What the sync needs to know about one stored game of the user.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SoloRow {
+    pub match_id: String,
+    pub queue_id: i32,
+    /// Nothing more to fetch: computed from the timeline, or Riot has none.
+    pub complete: bool,
+}
+
+/// The user's stored games in the ranked queues, newest first.
+pub async fn solo_rows(db: &Surreal<Db>, user_id: &str) -> DbResult<Vec<SoloRow>> {
+    use crate::models::match_data::{DERIVED_NONE, DERIVED_TIMELINE, QUEUE_FLEX, QUEUE_SOLO};
+    #[derive(Debug, Deserialize, SurrealValue)]
+    struct Row {
+        match_id: Option<String>,
+        queue_id: Option<i32>,
+        game_end: Option<Datetime>,
+        derived_from: Option<String>,
+    }
+    let mut r = db
+        .query(
+            "SELECT match.match_id AS match_id, match.queue_id AS queue_id, \
+             match.game_end AS game_end, derived_from \
+             FROM player_match WHERE user = type::record('user', $user_key)",
+        )
+        .bind(("user_key", record_key(user_id, "user")))
+        .await?;
+    let mut rows: Vec<Row> = r.take(0)?;
+    rows.retain(|r| matches!(r.queue_id, Some(QUEUE_SOLO | QUEUE_FLEX)));
+    rows.sort_by_key(|r| std::cmp::Reverse(r.game_end.as_ref().map(|d| d.timestamp_millis())));
+    Ok(rows
+        .into_iter()
+        .filter_map(|r| {
+            Some(SoloRow {
+                match_id: r.match_id?,
+                queue_id: r.queue_id?,
+                complete: matches!(
+                    r.derived_from.as_deref(),
+                    Some(DERIVED_TIMELINE | DERIVED_NONE)
+                ),
+            })
+        })
+        .collect())
+}
+
+/// The Riot ids of every stored game of the user, in any queue.
+pub async fn stored_match_ids(
+    db: &Surreal<Db>,
+    user_id: &str,
+) -> DbResult<std::collections::HashSet<String>> {
+    #[derive(Debug, Deserialize, SurrealValue)]
+    struct Row {
+        match_id: Option<String>,
+    }
+    let mut r = db
+        .query(
+            "SELECT match.match_id AS match_id FROM player_match \
+             WHERE user = type::record('user', $user_key)",
+        )
+        .bind(("user_key", record_key(user_id, "user")))
+        .await?;
+    let rows: Vec<Row> = r.take(0)?;
+    Ok(rows.into_iter().filter_map(|r| r.match_id).collect())
+}
+
+/// The user's last `limit` ranked games for the derived profile, newest
+/// first.
+pub async fn ranked_games(
+    db: &Surreal<Db>,
+    user_id: &str,
+    limit: usize,
+) -> DbResult<Vec<crate::models::match_data::RankedGame>> {
+    use crate::models::match_data::{RankedGame, QUEUE_FLEX, QUEUE_SOLO};
+    #[derive(Debug, Deserialize, SurrealValue)]
+    struct Row {
+        game_end: Option<Datetime>,
+        champion: String,
+        team_position: Option<String>,
+    }
+    let mut r = db
+        .query(
+            "SELECT match.game_end AS game_end, champion, team_position FROM player_match \
+             WHERE user = type::record('user', $user_key) AND match.queue_id IN $queues",
+        )
+        .bind(("user_key", record_key(user_id, "user")))
+        .bind(("queues", vec![QUEUE_SOLO, QUEUE_FLEX]))
+        .await?;
+    let mut rows: Vec<Row> = r.take(0)?;
+    rows.sort_by_key(|g| std::cmp::Reverse(g.game_end.as_ref().map(|d| d.timestamp_millis())));
+    rows.truncate(limit);
+    Ok(rows
+        .into_iter()
+        .map(|r| RankedGame {
+            champion: r.champion,
+            position: r.team_position.unwrap_or_default(),
+        })
+        .collect())
+}
+
+/// Store one synced ranked game of the user with its derived block: the
+/// score line if it is new, then the block on their row (again for a row
+/// stored before without one). `NotFound` when the account is gone.
+pub async fn store_solo_game(
+    db: &Surreal<Db>,
+    user_id: &str,
+    game: crate::server::riot::MatchData,
+    stats: &crate::models::match_data::SoloStats,
+) -> DbResult<()> {
+    let match_id = game.match_id.clone();
+    store_matches_with_synced_by(db, user_id, vec![game], Some(user_id)).await?;
+    set_solo_stats(db, user_id, &match_id, stats).await
+}
+
+/// Write the derived block of one stored game of the user.
+pub async fn set_solo_stats(
+    db: &Surreal<Db>,
+    user_id: &str,
+    match_id: &str,
+    stats: &crate::models::match_data::SoloStats,
+) -> DbResult<()> {
+    db.query(
+        "LET $m = (SELECT VALUE id FROM match WHERE match_id = $match_id); \
+         UPDATE player_match SET team_position = $team_position, side = $side, patch = $patch, lane_opponent_champion = $lane_opponent_champion, deaths_pre10 = $deaths_pre10, first_death_ms = $first_death_ms, cs_diff_10 = $cs_diff_10, cs_diff_15 = $cs_diff_15, gold_diff_10 = $gold_diff_10, gold_diff_15 = $gold_diff_15, xp_diff_10 = $xp_diff_10, xp_diff_15 = $xp_diff_15, deaths_while_ahead = $deaths_while_ahead, deaths_enemy_half = $deaths_enemy_half, derived_from = $derived_from \
+         WHERE user = type::record('user', $user_key) AND match IN $m",
+    )
+    .bind(("user_key", record_key(user_id, "user")))
+    .bind(("match_id", match_id.to_string()))
+    .bind(("team_position", stats.team_position.clone()))
+    .bind(("side", stats.side.clone()))
+    .bind(("patch", stats.patch.clone()))
+    .bind(("lane_opponent_champion", stats.lane_opponent_champion.clone()))
+    .bind(("deaths_pre10", stats.deaths_pre10))
+    .bind(("first_death_ms", stats.first_death_ms))
+    .bind(("cs_diff_10", stats.cs_diff_10))
+    .bind(("cs_diff_15", stats.cs_diff_15))
+    .bind(("gold_diff_10", stats.gold_diff_10))
+    .bind(("gold_diff_15", stats.gold_diff_15))
+    .bind(("xp_diff_10", stats.xp_diff_10))
+    .bind(("xp_diff_15", stats.xp_diff_15))
+    .bind(("deaths_while_ahead", stats.deaths_while_ahead))
+    .bind(("deaths_enemy_half", stats.deaths_enemy_half))
+    .bind(("derived_from", stats.derived_from.clone()))
+    .await?
+    .check()?;
+    Ok(())
+}
+
+/// The derived block of one stored game of the user (`None`: not stored).
+pub async fn get_solo_stats(
+    db: &Surreal<Db>,
+    user_id: &str,
+    match_id: &str,
+) -> DbResult<Option<crate::models::match_data::SoloStats>> {
+    let mut r = db
+        .query(
+            "SELECT team_position, side, patch, lane_opponent_champion, deaths_pre10, first_death_ms, cs_diff_10, cs_diff_15, gold_diff_10, gold_diff_15, xp_diff_10, xp_diff_15, deaths_while_ahead, deaths_enemy_half, derived_from FROM player_match \
+             WHERE user = type::record('user', $user_key) AND match.match_id = $match_id LIMIT 1",
+        )
+        .bind(("user_key", record_key(user_id, "user")))
+        .bind(("match_id", match_id.to_string()))
+        .await?;
+    Ok(r.take(0)?)
+}
+
+/// Whether a game's scoreboard and timeline are cached already.
+pub async fn match_detail_cached(db: &Surreal<Db>, match_id: &str) -> DbResult<bool> {
+    let mut r = db
+        .query("SELECT id FROM match_detail WHERE match_id = $match_id LIMIT 1")
+        .bind(("match_id", match_id.to_string()))
+        .await?;
+    let row: Option<IdRecord> = r.take(0)?;
+    Ok(row.is_some())
+}
+
+/// Whether the user wants Ranked Flex synced too.
+pub async fn solo_sync_flex(db: &Surreal<Db>, user_id: &str) -> DbResult<bool> {
+    #[derive(Debug, Deserialize, SurrealValue)]
+    struct Row {
+        solo_sync_flex: Option<bool>,
+    }
+    let mut r = db
+        .query("SELECT solo_sync_flex FROM type::record('user', $user_key)")
+        .bind(("user_key", record_key(user_id, "user")))
+        .await?;
+    let row: Option<Row> = r.take(0)?;
+    Ok(row.and_then(|r| r.solo_sync_flex).unwrap_or(false))
+}
+
+pub async fn set_solo_sync_flex(db: &Surreal<Db>, user_id: &str, on: bool) -> DbResult<()> {
+    db.query("UPDATE type::record('user', $user_key) SET solo_sync_flex = $flex")
+        .bind(("user_key", record_key(user_id, "user")))
+        .bind(("flex", on))
+        .await?
+        .check()?;
+    Ok(())
+}
+
+/// Whether the user's first sync is still ahead: never synced to the end,
+/// or the linked Riot account changed since.
+pub async fn never_solo_synced(db: &Surreal<Db>, user_id: &str) -> DbResult<bool> {
+    let mut r = db
+        .query(
+            "SELECT id FROM user WHERE id = type::record('user', $user_key) \
+             AND last_solo_sync = NONE",
+        )
+        .bind(("user_key", record_key(user_id, "user")))
+        .await?;
+    let row: Option<IdRecord> = r.take(0)?;
+    Ok(row.is_some())
+}
+
+// ---------------------------------------------------------------------------
 // Solo Mode: Ranked snapshots
 // ---------------------------------------------------------------------------
 
@@ -6028,13 +6249,14 @@ pub async fn get_latest_ranked_snapshot(
 pub async fn get_solo_matches(
     db: &Surreal<Db>,
     user_id: &str,
-    queue_filter: Option<i32>,
+    queues: Option<&[i32]>,
     limit: i32,
 ) -> DbResult<Vec<crate::models::match_data::PlayerMatchStats>> {
     #[derive(Debug, Deserialize, SurrealValue)]
     struct DbSoloMatch {
         id: RecordId,
         match_id: String,
+        queue_id: i32,
         user_id: String,
         #[allow(dead_code)]
         game_end: Option<Datetime>, // selected for ORDER BY (Rule 40)
@@ -6050,18 +6272,18 @@ pub async fn get_solo_matches(
 
     let user_key = user_id.strip_prefix("user:").unwrap_or(user_id).to_string();
     // Alias RecordId fields + include game_end for ORDER BY (Rule 40: ORDER BY field must be in SELECT)
-    const BASE_SELECT: &str = "SELECT id, match.match_id AS match_id, <string>user AS user_id, \
+    const BASE_SELECT: &str = "SELECT id, match.match_id AS match_id, match.queue_id AS queue_id, <string>user AS user_id, \
          match.game_end AS game_end, \
          champion, kills, deaths, assists, cs, vision_score, damage, win \
          FROM player_match WHERE user = type::record('user', $user_key)";
 
-    let rows: Vec<DbSoloMatch> = if let Some(qid) = queue_filter {
+    let rows: Vec<DbSoloMatch> = if let Some(queues) = queues {
         let mut result = db
             .query(format!(
-                "{BASE_SELECT} AND match.queue_id = $queue_id ORDER BY game_end DESC LIMIT $limit"
+                "{BASE_SELECT} AND match.queue_id IN $queues ORDER BY game_end DESC LIMIT $limit"
             ))
             .bind(("user_key", user_key))
-            .bind(("queue_id", qid))
+            .bind(("queues", queues.to_vec()))
             .bind(("limit", limit))
             .await?;
         result.take(0).unwrap_or_default()
@@ -6088,6 +6310,7 @@ pub async fn get_solo_matches(
             vision_score: r.vision_score,
             damage: r.damage,
             win: r.win,
+            queue_id: r.queue_id,
         })
         .collect())
 }
@@ -6209,6 +6432,7 @@ pub async fn compute_goal_progress(
     }
     #[derive(Debug, Deserialize, SurrealValue)]
     struct DbGoalMatchRow {
+        game_end: Option<Datetime>,
         kills: i64,
         deaths: i64,
         assists: i64,
@@ -6233,7 +6457,8 @@ pub async fn compute_goal_progress(
         .query(
             "SELECT id, goal_type, target_value FROM personal_goal \
              WHERE user = type::record('user', $user_key); \
-             SELECT kills, deaths, assists, cs, match.game_duration AS game_duration \
+             SELECT match.game_end AS game_end, kills, deaths, assists, cs, \
+             match.game_duration AS game_duration \
              FROM player_match \
              WHERE user = type::record('user', $user_key) \
              AND match.queue_id = 420; \
@@ -6246,11 +6471,11 @@ pub async fn compute_goal_progress(
         .await?;
 
     let goals: Vec<DbGoalRow> = r.take(0).unwrap_or_default();
-    // Fetch all qualifying solo/duo matches, then cap to the most recent 20.
-    // We can't ORDER BY match.game_end via link traversal in SurrealDB 3.x, so cap by count.
-    let all_recent: Vec<DbGoalMatchRow> = r.take(1).unwrap_or_default();
-    // Cap at 20 — the exact order doesn't affect the avg computation (all games weighted equally).
-    let recent: Vec<DbGoalMatchRow> = all_recent.into_iter().take(20).collect();
+    // Newest first in Rust (see the note above), then the last 20. Until
+    // M311 the rows were cut unsorted, so older games could count instead.
+    let mut recent: Vec<DbGoalMatchRow> = r.take(1).unwrap_or_default();
+    recent.sort_by_key(|g| std::cmp::Reverse(g.game_end.as_ref().map(|d| d.timestamp_millis())));
+    recent.truncate(20);
     let current: Option<DbCurrentRankRow> = r.take(2).unwrap_or(None);
 
     // Helper: find a goal by type and convert to shared model.

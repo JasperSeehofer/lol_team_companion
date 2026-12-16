@@ -187,7 +187,68 @@ pub const MIGRATIONS: &[Migration] = &[
              DEFINE FIELD IF NOT EXISTS prev_seen_at ON user TYPE option<datetime>;",
         ),
     },
+    // Version 17 is reserved for share links (M159, round 2).
+    Migration {
+        version: 18,
+        name: "solo_rows_backfill",
+        // M311: ranked games stored before the derived block existed get what
+        // the cached scoreboard and timeline events still tell. The new
+        // fields are optional and live in the baseline.
+        step: Step::Rust(|db| Box::pin(solo_rows_backfill(db))),
+    },
 ];
+
+/// M311: role, side, lane opponent's champion and the event-based numbers
+/// for every stored ranked game whose timeline is cached. Never calls Riot:
+/// what needs per-minute frames or the game version stays unset, and the
+/// player's next sync completes those rows. Idempotent: it only takes rows
+/// without `derived_from` and sets it.
+pub async fn solo_rows_backfill(db: &Surreal<Db>) -> DbResult<()> {
+    use crate::models::match_data::{QUEUE_FLEX, QUEUE_SOLO};
+    use crate::server::{db as store, solo_metrics};
+
+    #[derive(Debug, Deserialize, SurrealValue)]
+    struct Row {
+        user: RecordId,
+        puuid: Option<String>,
+        match_id: Option<String>,
+        champion: String,
+    }
+    let mut r = db
+        .query(
+            "SELECT user, user.riot_puuid AS puuid, match.match_id AS match_id, champion \
+             FROM player_match WHERE derived_from = NONE AND match.queue_id IN $queues",
+        )
+        .bind(("queues", vec![QUEUE_SOLO, QUEUE_FLEX]))
+        .await?;
+    let rows: Vec<Row> = r.take(0)?;
+    let mut filled = 0usize;
+    for row in rows {
+        let Some(match_id) = row.match_id else {
+            continue;
+        };
+        let cached = match store::get_cached_match_detail(db, &match_id).await {
+            Ok(Some(cached)) => cached,
+            Ok(None) => continue,
+            Err(e) => {
+                tracing::warn!(%match_id, error = %e, "cached game not readable, left as it is");
+                continue;
+            }
+        };
+        let (participants, events, _, _) = cached;
+        let puuid = row.puuid.unwrap_or_default();
+        if let Some(stats) =
+            solo_metrics::from_cache(&participants, &events, &puuid, &row.champion)
+        {
+            store::set_solo_stats(db, &row.user.to_sql(), &match_id, &stats).await?;
+            filled += 1;
+        }
+    }
+    if filled > 0 {
+        tracing::info!(filled, "stored ranked games got their derived fields");
+    }
+    Ok(())
+}
 
 const BUG_REPORT_STATUSES_V2: &str = "\
     DEFINE FIELD OVERWRITE status ON bug_report TYPE string DEFAULT 'new'; \

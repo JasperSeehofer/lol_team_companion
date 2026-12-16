@@ -67,7 +67,16 @@ pub async fn reimport_batch() -> Result<ReimportReport, ServerFnError> {
         };
         match client.fetch_match_and_timeline(&match_id, platform).await {
             Ok((m, Some(timeline))) => {
-                let full = riot::full_match_from_riot(&match_id, &m, Some(&timeline));
+                let mut full = riot::full_match_from_riot(&match_id, &m, Some(&timeline));
+                // A game only a sync stored keeps no other player's name or
+                // PUUID, also after a re-import (M311).
+                if let Some((before, ..)) = db::get_cached_match_detail(&db, &match_id)
+                    .await
+                    .map_err(authz::server_err)?
+                {
+                    full.participants =
+                        crate::models::match_data::keep_withheld(&before, full.participants);
+                }
                 match db::replace_match_timeline(
                     &db,
                     &match_id,

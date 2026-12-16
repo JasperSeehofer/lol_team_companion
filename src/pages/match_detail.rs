@@ -36,11 +36,30 @@ pub async fn fetch_match_detail(
     }
 
     // Cache hit path
-    if let Some((participants, timeline_events, game_duration, game_mode)) =
-        db::get_cached_match_detail(&surreal, &match_id)
+    let cached = db::get_cached_match_detail(&surreal, &match_id)
+        .await
+        .map_err(authz::server_err)?;
+    let was_cached = cached.is_some();
+    let own_champion = if was_cached {
+        db::user_champion_in_match(&surreal, &user.id, &match_id)
             .await
             .map_err(authz::server_err)?
-    {
+    } else {
+        None
+    };
+    // A game cached by a sync names nobody but the player it was synced for
+    // (M311). For someone else who may have played in it, only Riot can tell
+    // which player they are: fetch it as if it were not cached.
+    let own_puuid = user.riot_puuid.as_deref().unwrap_or("");
+    let cached = cached.filter(|(participants, ..)| {
+        !crate::models::match_data::identities_withheld(participants)
+            || own_puuid.is_empty()
+            || own_champion.is_some()
+            || participants.iter().any(|p| p.puuid == own_puuid)
+            || crate::models::match_data::is_demo_match_id(&match_id)
+            || !authz::riot().is_ok_and(|r| r.is_configured())
+    });
+    if let Some((participants, timeline_events, game_duration, game_mode)) = cached {
         let by_puuid = user.riot_puuid.as_deref().and_then(|puuid| {
             participants
                 .iter()
@@ -51,9 +70,7 @@ pub async fn fetch_match_detail(
         // names their champion (the seed tool's demo game has no real PUUIDs).
         let user_pid = match by_puuid {
             Some(pid) => pid,
-            None => db::user_champion_in_match(&surreal, &user.id, &match_id)
-                .await
-                .map_err(authz::server_err)?
+            None => own_champion
                 .and_then(|champ| {
                     participants
                         .iter()
@@ -111,16 +128,28 @@ pub async fn fetch_match_detail(
     let performance = riot::compute_performance(&full.participants, user_pid, full.game_duration);
 
     // Store in cache (non-fatal on failure)
-    if let Err(e) = db::store_match_detail(
-        &surreal,
-        &match_id,
-        &full.participants,
-        &full.raw_timeline_events,
-        full.game_duration,
-        &full.game_mode,
-    )
-    .await
-    {
+    let stored = if was_cached {
+        db::replace_match_timeline(
+            &surreal,
+            &match_id,
+            &full.participants,
+            &full.raw_timeline_events,
+            full.game_duration,
+            &full.game_mode,
+        )
+        .await
+    } else {
+        db::store_match_detail(
+            &surreal,
+            &match_id,
+            &full.participants,
+            &full.raw_timeline_events,
+            full.game_duration,
+            &full.game_mode,
+        )
+        .await
+    };
+    if let Err(e) = stored {
         tracing::warn!("Failed to cache match detail for {match_id}: {e}");
     }
 
@@ -176,6 +205,17 @@ fn timeline_pct(event_timestamp_ms: i64, game_duration_secs: i32) -> f64 {
     ((event_timestamp_ms as f64 / game_ms) * 100.0).clamp(0.0, 100.0)
 }
 
+/// The name a player is shown with: their summoner name, or their champion
+/// when there is none (a synced game keeps no names of other players, M311,
+/// and Riot leaves the field empty for some accounts).
+fn shown_name(p: &MatchParticipant) -> &str {
+    if p.summoner_name.trim().is_empty() {
+        &p.champion_name
+    } else {
+        &p.summoner_name
+    }
+}
+
 fn event_tooltip(event: &TimelineEvent, participants: &[MatchParticipant]) -> String {
     let time_min = event.timestamp_ms / 60_000;
     let time_sec = (event.timestamp_ms % 60_000) / 1000;
@@ -198,12 +238,12 @@ fn event_tooltip(event: &TimelineEvent, participants: &[MatchParticipant]) -> St
             let killer = event
                 .killer_participant_id
                 .and_then(|id| participants.iter().find(|p| p.participant_id == id))
-                .map(|p| p.summoner_name.as_str())
+                .map(shown_name)
                 .unwrap_or("Unknown");
             let victim = event
                 .victim_participant_id
                 .and_then(|id| participants.iter().find(|p| p.participant_id == id))
-                .map(|p| p.summoner_name.as_str())
+                .map(shown_name)
                 .unwrap_or("Unknown");
             let mut text = format!("{time_str} - {killer} killed {victim}");
             if event.is_first_blood {
@@ -221,7 +261,7 @@ fn event_tooltip(event: &TimelineEvent, participants: &[MatchParticipant]) -> St
             let who = event
                 .participant_id
                 .and_then(|id| participants.iter().find(|p| p.participant_id == id))
-                .map(|p| p.summoner_name.as_str())
+                .map(shown_name)
                 .unwrap_or("Unknown");
             format!("Inferred recall, {time_str} - {who} back to base")
         }
@@ -383,10 +423,10 @@ fn TeamScoreboard(
                                         </span>
                                         <span class="min-w-0 flex-1">
                                             <span class="block truncate font-medium text-primary">
-                                                {p.summoner_name.clone()}
+                                                {shown_name(&p).to_string()}
                                                 {is_user.then(|| view! { <span class="sr-only">", you"</span> })}
                                             </span>
-                                            <span class="block truncate text-caption text-muted">{p.champion_name.clone()}</span>
+                                            {(shown_name(&p) != p.champion_name).then(|| view! { <span class="block truncate text-caption text-muted">{p.champion_name.clone()}</span> })}
                                         </span>
                                     </span>
                                 </Td>
@@ -890,7 +930,7 @@ fn Timeline(
                 let text = event_tooltip(&e, &parts);
                 let names: Vec<String> = e.involved_participants.iter()
                     .filter_map(|id| parts.iter().find(|p| p.participant_id == *id))
-                    .map(|p| p.summoner_name.clone())
+                    .map(|p| shown_name(p).to_string())
                     .collect();
                 let tag_hint = match e.event_type.as_str() {
                     "ELITE_MONSTER_KILL" | "BUILDING_KILL" => "Objective+Control",

@@ -57,7 +57,9 @@ pub const STORED: &[(&str, &[&str])] = &[
         "From Riot, when you or your team sync",
         &[
             "Your recent games: champion, kills, deaths, assists, CS, vision score, damage and the result.",
-            "For a game you open: the public match data of all ten players and its timeline.",
+            "Your ranked games, synced when you open My games, Learnings or your start page (at most every ten minutes) or press Sync my games: also your position and side, the game patch, the champion you played against in your lane, and numbers worked out from the game's timeline: your deaths before 10 minutes and the time of the first, your CS, gold and experience compared with that opponent at 10 and 15 minutes, and how often you died while ahead or in the enemy half. Whether Flex games are synced too is your setting.",
+            "The scoreboard and timeline of each ranked game synced this way, so that opening it later asks Riot nothing. The names and Riot account ids of the nine other players are left out; their champions, positions and scores stay.",
+            "For a game someone opens: the public match data of all ten players, with their names and Riot account ids, and its timeline.",
             "Snapshots of your ranked standing (tier, division, LP, wins, losses).",
             "Game replays a team imports for the Sand Table: the per-minute positions and the events of all ten players, with their Riot account ids.",
         ],
@@ -88,7 +90,7 @@ pub const RANKED_SNAPSHOT_RETENTION: &str = "Ranked snapshots (your standing rea
 /// How long the shared Riot match caches are kept: the default of
 /// `MATCH_CACHE_RETENTION_DAYS` (365). Change the page and the variable
 /// together; a test checks the default.
-pub const MATCH_CACHE_RETENTION: &str = "Games opened on Team Companion (the public match data of all ten players and the timeline) are cached for everyone and deleted 12 months after they were fetched; a nightly task removes them. The basic record of a game (its id, queue and length) stays as long as someone's synced games use it, and is deleted 12 months after the game once nobody's do.";
+pub const MATCH_CACHE_RETENTION: &str = "Games opened on Team Companion (the public match data of all ten players and the timeline) and ranked games synced for a player (the same without the other players' names and account ids) are cached for everyone and deleted 12 months after they were fetched; a nightly task removes them. The basic record of a game (its id, queue and length) stays as long as someone's synced games use it, and is deleted 12 months after the game once nobody's do.";
 
 /// Why each kind of data is processed, and on what legal basis: (purpose,
 /// basis). Drafted defaults (orchestrator's decision in the M10 review),
@@ -99,7 +101,7 @@ pub const LEGAL_BASES: &[(&str, &str)] = &[
         "Legal basis: performance of the contract with you (Art. 6(1)(b) GDPR).",
     ),
     (
-        "Linking your Riot account, syncing your games and your team's games, and share links: done when you or your team choose to.",
+        "Linking your Riot account, syncing your games (also by opening your own pages once an account is linked) and your team's games, and share links: done when you or your team choose to.",
         "Legal basis: your own action under the contract with you (Art. 6(1)(b) GDPR).",
     ),
     (
@@ -120,7 +122,7 @@ pub const LEGAL_BASES: &[(&str, &str)] = &[
 pub const THIRD_PARTIES: &[(&str, &str)] = &[
     (
         "Riot Games",
-        "The source of game data. Team Companion's server asks the Riot API for match history, match details and timelines, ranked standing and champion mastery when you or your team sync, link a Riot ID or scout an opponent. The request carries the Riot ID or account id being looked up and Team Companion's API key; your browser never contacts Riot.",
+        "The source of game data. Team Companion's server asks the Riot API for match history, match details and timelines, ranked standing and champion mastery when you or your team sync, when you open one of your own pages and your last sync is more than ten minutes old, when you link a Riot ID or when your team scouts an opponent. The request carries the Riot ID or account id being looked up and Team Companion's API key; your browser never contacts Riot.",
     ),
     (
         "Riot Games Data Dragon",
@@ -305,6 +307,63 @@ mod tests {
     /// where (M141 H2): each must be described in `STORED` and covered by
     /// the account deletion.
     const STORED_FILES: &[(&str, &str)] = &[("ATTACHMENTS_DIR", "screenshot")];
+
+    /// The fields of a synced ranked game (M311) and the words that describe
+    /// them: a new field on `player_match` fails here until the page says so.
+    const PLAYER_MATCH: &[(&str, &str)] = &[
+        ("match", "games"),
+        ("user", "your"),
+        ("champion", "champion"),
+        ("kills", "kills"),
+        ("deaths", "deaths"),
+        ("assists", "assists"),
+        ("cs", "cs"),
+        ("vision_score", "vision score"),
+        ("damage", "damage"),
+        ("win", "result"),
+        ("team_position", "your position"),
+        ("side", "side"),
+        ("patch", "patch"),
+        ("lane_opponent_champion", "champion you played against"),
+        ("deaths_pre10", "deaths before 10 minutes"),
+        ("first_death_ms", "time of the first"),
+        ("cs_diff_10", "cs, gold and experience"),
+        ("cs_diff_15", "cs, gold and experience"),
+        ("gold_diff_10", "cs, gold and experience"),
+        ("gold_diff_15", "cs, gold and experience"),
+        ("xp_diff_10", "cs, gold and experience"),
+        ("xp_diff_15", "cs, gold and experience"),
+        ("deaths_while_ahead", "died while ahead"),
+        ("deaths_enemy_half", "enemy half"),
+        ("derived_from", "worked out from the game's timeline"),
+    ];
+
+    #[test]
+    fn every_field_of_a_synced_game_is_described() {
+        let text = super::STORED
+            .iter()
+            .flat_map(|(_, items)| items.iter())
+            .copied()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase();
+        let schema = include_str!("../../../schema.surql");
+        let fields: Vec<&str> = schema
+            .lines()
+            .filter_map(|l| l.strip_prefix("DEFINE FIELD IF NOT EXISTS "))
+            .filter_map(|l| l.split_once(" ON player_match "))
+            .map(|(name, _)| name)
+            .collect();
+        assert_eq!(fields.len(), PLAYER_MATCH.len());
+        for field in fields {
+            let (_, words) = PLAYER_MATCH
+                .iter()
+                .find(|(f, _)| *f == field)
+                .unwrap_or_else(|| panic!("player_match.{field} is not described"));
+            assert!(text.contains(words), "{field}: the page lacks {words:?}");
+        }
+        assert!(text.contains("names and riot account ids of the nine other players are left out"));
+    }
 
     #[test]
     fn files_outside_the_database_are_described() {

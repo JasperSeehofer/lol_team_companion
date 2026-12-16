@@ -410,7 +410,7 @@ const EXPORT_SECTIONS: &[(&str, &str)] = &[
     (
         "account",
         "SELECT id, username, email, created_at, riot_summoner_name, riot_puuid, riot_region, \
-         last_solo_sync, is_admin, admin_promoted_at, terms_accepted_at, guidance_enabled, survey_opt_out, share_card_hidden, \
+         last_solo_sync, solo_sync_flex, is_admin, admin_promoted_at, terms_accepted_at, guidance_enabled, survey_opt_out, share_card_hidden, \
          last_seen_at, prev_seen_at FROM ONLY $u",
     ),
     (
@@ -451,7 +451,10 @@ const EXPORT_SECTIONS: &[(&str, &str)] = &[
         "synced_games",
         "SELECT match.match_id AS match_id, match.queue_id AS queue_id, \
          match.game_end AS game_end, champion, kills, deaths, assists, cs, vision_score, \
-         damage, win FROM player_match WHERE user = $u",
+         damage, win, team_position, side, patch, lane_opponent_champion, deaths_pre10, \
+         first_death_ms, cs_diff_10, cs_diff_15, gold_diff_10, gold_diff_15, xp_diff_10, \
+         xp_diff_15, deaths_while_ahead, deaths_enemy_half, derived_from \
+         FROM player_match WHERE user = $u",
     ),
     (
         "team_notes_written",
