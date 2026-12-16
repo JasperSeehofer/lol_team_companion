@@ -400,6 +400,10 @@ fn TeamScoreboard(
                         } else {
                             "inline-flex shrink-0"
                         };
+                        // A player without a name is shown by champion, once (M311).
+                        let name = shown_name(&p).to_string();
+                        let champion_line =
+                            (name != p.champion_name).then(|| p.champion_name.clone());
                         view! {
                             <Tr highlight=active current=is_user on:mouseenter=move |_| enter() on:mouseleave=move |_| leave() on:focusin=move |_| enter() on:focusout=move |_| leave()>
                                 <Td>
@@ -423,10 +427,10 @@ fn TeamScoreboard(
                                         </span>
                                         <span class="min-w-0 flex-1">
                                             <span class="block truncate font-medium text-primary">
-                                                {shown_name(&p).to_string()}
+                                                {name}
                                                 {is_user.then(|| view! { <span class="sr-only">", you"</span> })}
                                             </span>
-                                            {(shown_name(&p) != p.champion_name).then(|| view! { <span class="block truncate text-caption text-muted">{p.champion_name.clone()}</span> })}
+                                            {champion_line.map(|c| view! { <span class="block truncate text-caption text-muted">{c}</span> })}
                                         </span>
                                     </span>
                                 </Td>
