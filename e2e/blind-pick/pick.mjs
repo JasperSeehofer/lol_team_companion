@@ -6,6 +6,8 @@
 //       validate the request and rehearse the round; nothing is built or started
 //   node e2e/blind-pick/pick.mjs --refs <request.json>
 //       print "<base sha> <head sha>" for the build step
+//   node e2e/blind-pick/pick.mjs --paths <request.json>
+//       print the round folder, the key and the log, one a line, for the write-back
 //   node e2e/blind-pick/pick.mjs --old <dir> --new <dir> <request.json>
 //       each dir holds lol_team_companion, seed and site/ of one side (scripts/blind_pick_build.sh)
 //
@@ -473,15 +475,16 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     return i >= 0 && argv.splice(i, 1).length === 1;
   };
   const dirs = { old: take("--old"), new: take("--new") };
-  const [checkOnly, refs] = [flag("--check"), flag("--refs")];
+  const [checkOnly, refs, paths] = [flag("--check"), flag("--refs"), flag("--paths")];
   if (argv.length !== 1 || argv[0].startsWith("-")) {
-    console.error(`usage: ${basename(process.argv[1])} [--check | --refs | --old <dir> --new <dir>] <request.json>`);
+    console.error(`usage: ${basename(process.argv[1])} [--check | --refs | --paths | --old <dir> --new <dir>] <request.json>`);
     process.exit(2);
   }
   const request = resolve(argv[0]);
-  if (refs) {
+  if (refs || paths) {
     const r = readRequest(request);
-    console.log(`${r.base} ${r.head}`);
+    const p = pathsOf(r);
+    console.log(refs ? `${r.base} ${r.head}` : [p.out, p.map, p.log].map((f) => relative(REPO, f)).join("\n"));
     process.exit(0);
   }
   process.exit(await run({ request, dirs, checkOnly }));
