@@ -275,6 +275,48 @@ The `components/region/` compatibility layer and the other shims (`ErrorBanner`,
 
 The e2e fixtures register a fresh user per test (`authedPage`, with the invite code from `E2E_INVITE_CODE`, which the server provides through `BOOTSTRAP_INVITE_CODE`) and optionally create a team (`teamPage`). `hydration-no-panic.spec.ts` is the gate against SSR/hydrate divergence; `cross-tenant.spec.ts` drives two accounts and checks that one team cannot read or change the other's draft and game plan. CI (`.github/workflows/ci.yml`) checks both targets, runs clippy for both targets with `-D warnings`, `cargo fmt --check`, the unit and DB integration tests and the style guardrails, then builds the app, starts the binary in production mode (with `SESSION_SECRET`, a bootstrap invite and `ADMIN_EMAILS`), waits for `/healthz` and runs the smoke, hydration, auth, admin-invites, cross-tenant, gallery, community, bug-triage, legal, account, guidance and team-invites specs. Before the server starts it seeds the database with the seed tool, so `guidance.spec.ts`'s returning-user test runs; with `CI` set a missing seed fails that test instead of skipping it. The `style_guardrails` job checks for font CDN references and runs the design lint. The `image` job builds the container image and runs it ("Deployment"); the `scripts` job tests the backup and restore scripts.
 
+## Blind pick (M345)
+
+Before a round that changes a screen lands, the owner compares the two versions without knowing which is which: two pictures per screen and size, under the letters A and B in a random order. The app is built twice and photographed in CI (`.github/workflows/blind-pick.yml`, "Blind pick"), because it is built and served for e2e only there. The card that comes out is the parallax app's pick card, unchanged; that app shows it and, after the answer, opens the sealed key and records the pick.
+
+| File | What it does |
+|------|--------------|
+| `e2e/blind-pick/pick.mjs` | The driver: checks the request, rehearses the round, starts both sides on temp data, captures, keeps or drops each pair, shuffles, writes the round |
+| `e2e/blind-pick/finish.mjs` | The last step on the mission host, after the pull |
+| `e2e/blind-pick/core.mjs` | Copied from parallax with its provenance in the header; do not edit it here |
+| `e2e/blind-pick/blind-pick.config.json`, `tokens.json` | Sizes, thresholds, masks, timeouts; the frozen colours of `pick.html` |
+| `e2e/blind-pick/selftest.mjs` | `node e2e/blind-pick/selftest.mjs`: no build, no browser; compares the core with a parallax clone when one is at hand |
+| `scripts/blind_pick_build.sh` | Builds one commit on the runner |
+
+**How a round asks for it**
+
+1. Merge main into the branch first. The base is main's commit after that merge, so the pair shows this round's change and nothing else.
+2. Write `.planning/missions/M<n>/pick-request-<round>.json` and, if it is ready, the pick card's `entry.json` in `.planning/missions/M<n>/publish-round-<round>/` (no merge question on it). Commit both and push:
+
+   ```json
+   {
+     "v": "pick-request/1", "mission": "M<n>", "round": "r1", "subject": "M<n>-<slug>",
+     "base": "<sha of main>",
+     "surfaces": [
+       { "name": "My games", "route": "/me", "ready": "[data-my-recent] tbody tr", "signin": "seed" }
+     ]
+   }
+   ```
+
+   At most two surfaces. `head` defaults to the pushed commit, `out` to the round folder above. `ready` is a selector that is visible on both versions once the screen is there. `signin` is `"seed"` (the seed account `seed-alpha-top`, the same on both sides) or `"none"`. `clicks` and `masks` are optional lists of selectors. `node e2e/blind-pick/pick.mjs --check <request>` finds most mistakes before the push.
+3. Wait for the run. One runs at a time in the whole repository, and only the newest waiting one is kept, so push one request and let it finish. Then `git pull --ff-only`: the round folder (`pick.html` and the pictures), the sealed key `pick-map-<round>.json` beside it and `pick-log-<round>.md` are on the branch. After a failure only the log and `pick-job-log.md` come back.
+4. `node e2e/blind-pick/finish.mjs .planning/missions/M<n>/publish-round-<round>`: one file time for all pictures, the pick block joined into `entry.json` if CI did not do it, and the leak check, which must say PASS. Run it again after every change to the card and after every fresh checkout.
+5. The mission page carries `check-before-card: true`, so the card goes out after the fresh check. The land question is a second card: it waits in a folder whose name starts with a dot until the owner has picked, or the owner lands from "Land it".
+
+**What to know**
+
+- **Names.** Screen names, the card's title and its summary hold no word for a side (old, new, before, after, main, base, head, current, ...) and no capital A or B standing alone, not even the article at the start of a sentence. The rehearsal refuses such a round before anything is built.
+- **The key.** Nobody opens `pick-map-*.json`; only the tools read it. It is committed to this public repository beside the pictures, as parallax commits its own. A round that has a key is never taken again: a second run would draw new letters, and the driver refuses it.
+- **Nothing to pick.** A pair under 0.1 % of differing pixels is dropped ("no visible change"), as is a screen that only one version has. When every pair is dropped there is no folder, no key and no card; the log names the reasons and the run is green. Say so on the mission page. A screen that does not come up on the head side is not that: with no other pair the run fails.
+- **A second try** after a failed run needs a change to the request file, because only that starts the workflow: write a line into its optional `note`.
+- **The land gate.** It reads only the workflow named "CI", on the exact commit that lands. The commits a workflow pushes back start no run, so a branch's last push is a commit of your own, made after the last pull.
+- **What the runner reaches.** Both servers use the seed data and `e2e/riot-stub.mjs`; the Riot API's names point at the runner itself; a browser request to any other machine fails the run. The servers themselves fetch champion art from Data Dragon, as in the e2e job.
+
 ## Tooling
 
 - `rust-toolchain.toml` pins stable with the `wasm32-unknown-unknown` target, clippy and rustfmt.
