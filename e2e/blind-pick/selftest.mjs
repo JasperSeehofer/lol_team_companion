@@ -351,7 +351,7 @@ await check("driver: a card with a merge question is refused before any capture"
 await check("guards: port 7743, a data dir outside the temp dir, an address off this machine", () => {
   assert.throws(() => L.assertSafePort(7743), /7743/);
   assert.throws(() => D.assertLoopback("http://127.0.0.1:7743"), /7743/);
-  for (const u of ["http://10.44.0.1:3020", "https://app.team-companion.eu", "http://localhost.example.com:1", "http://0.0.0.0:3020", "http://127.0.0.1@example.com/"]) assert.throws(() => D.assertLoopback(u), /not this machine/, u);
+  for (const u of ["http://192.0.2.7:3020", "https://app.team-companion.eu", "http://localhost.example.com:1", "http://0.0.0.0:3020", "http://127.0.0.1@example.com/"]) assert.throws(() => D.assertLoopback(u), /not this machine/, u);
   assert.equal(D.assertLoopback("http://127.0.0.1:3020"), "http://127.0.0.1:3020");
   for (const d of [join(HERE, "data"), "/", tmpdir()]) assert.throws(() => D.sideEnv({ dir: T, work: d, port: 3020, stub: "http://127.0.0.1:3999" }), /not a temp dir/, d);
   const env = D.sideEnv({ dir: T, work: join(T, "work"), port: 3020, stub: "http://127.0.0.1:3999" });
