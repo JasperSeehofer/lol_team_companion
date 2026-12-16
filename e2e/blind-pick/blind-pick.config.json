@@ -1,0 +1,17 @@
+{
+  "_about": "M345: the blind pick's settings. viewports, theme, maxSurfaces, diffThreshold and maskColor are copied from parallax app/test/blind-pair.config.json at 57d1717a (selftest.mjs compares them); the rest is this app's own.",
+  "viewports": {
+    "phone": { "width": 390, "height": 844, "deviceScaleFactor": 2, "isMobile": true, "hasTouch": true },
+    "desk": { "width": 1920, "height": 1080, "deviceScaleFactor": 1 }
+  },
+  "theme": "dark",
+  "maxSurfaces": 2,
+  "diffThreshold": 0.001,
+  "maskColor": "#1C2117",
+  "masks": ["[data-toast]"],
+  "minFreeBytes": 1500000000,
+  "settleMs": 2500,
+  "readyTimeoutMs": 60000,
+  "idleTimeoutMs": 30000,
+  "serverTimeoutMs": 120000
+}
