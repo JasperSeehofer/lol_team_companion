@@ -21,6 +21,8 @@ pub mod review_together;
 pub mod riot;
 pub mod sand_table;
 pub mod session_store;
+pub mod solo_metrics;
+pub mod solo_sync;
 pub mod ui_icons;
 
 #[cfg(test)]

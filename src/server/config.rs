@@ -164,6 +164,7 @@ pub const VARIABLES: &[EnvVar] = &[
     EnvVar { name: "RIOT_API_KEY", default: "none", meaning: "Riot API key; without it Riot features report that they are off", server: true },
     EnvVar { name: "RIOT_GLOBAL_BUDGET_PER_SEC", default: "20", meaning: "process-wide Riot requests per second (1 to 100,000)", server: true },
     EnvVar { name: "RIOT_GLOBAL_BUDGET_PER_MIN", default: "50", meaning: "process-wide Riot requests per minute, two-minute burst (1 to 1,000,000)", server: true },
+    EnvVar { name: "RIOT_API_BASE_URL", default: "unset (Riot)", meaning: "send Riot requests to a stub on this machine (http://127.0.0.1:<port> or http://localhost:<port> only); tests and e2e", server: true },
     EnvVar { name: "SURREAL_DATA_DIR", default: "./data", meaning: "database directory (SurrealKV, one process only)", server: true },
     EnvVar { name: "BUG_REPORT_INBOX_PATH", default: "./docs/inbox/bug-reports.md", meaning: "bug-report export written on start and after every change (feedback.jsonl beside it)", server: true },
     EnvVar { name: "ATTACHMENTS_DIR", default: "./attachments", meaning: "directory for feedback screenshots (<report id>.webp, admin-only; deleted with the reporter's account); must not be inside SURREAL_DATA_DIR", server: true },
@@ -212,6 +213,8 @@ pub struct RiotConfig {
     pub api_key: Option<String>,
     pub budget_per_sec: u32,
     pub budget_per_min: u32,
+    /// `RIOT_API_BASE_URL`: a stub on this machine instead of Riot (M311).
+    pub base_url: Option<String>,
 }
 
 impl std::fmt::Debug for RiotConfig {
@@ -221,6 +224,7 @@ impl std::fmt::Debug for RiotConfig {
             .field("api_key", &self.api_key.as_ref().map(|_| "<set>"))
             .field("budget_per_sec", &self.budget_per_sec)
             .field("budget_per_min", &self.budget_per_min)
+            .field("base_url", &self.base_url)
             .finish()
     }
 }
@@ -587,6 +591,22 @@ impl AppConfig {
             );
         }
 
+        let base_url = r.raw("RIOT_API_BASE_URL").and_then(|v| {
+            let url = crate::server::riot::loopback_base_url(&v);
+            match &url {
+                None => r.errors.push(format!(
+                    "RIOT_API_BASE_URL={v:?} must be http://127.0.0.1:<port> or http://localhost:<port>"
+                )),
+                Some(_) if !is_dev => r.warnings.push(
+                    "RIOT_API_BASE_URL is set: Riot requests go to a stub on this machine, \
+                     not to Riot (a test setting)"
+                        .into(),
+                ),
+                Some(_) => {}
+            }
+            url
+        });
+
         // --- retention ------------------------------------------------------------
         let match_cache_retention_days = r.number(
             "MATCH_CACHE_RETENTION_DAYS",
@@ -642,6 +662,7 @@ impl AppConfig {
                         api_key,
                         budget_per_sec,
                         budget_per_min,
+                        base_url,
                     },
                     shutdown,
                     match_cache_retention_days,
@@ -718,6 +739,17 @@ mod tests {
         ]))
         .unwrap_err();
         assert_eq!(errors.len(), 3, "{errors:?}");
+    }
+
+    #[test]
+    fn the_riot_stub_address_must_be_this_machine() {
+        let with = |url: &str| {
+            AppConfig::from_lookup(&lookup(&[("APP_ENV", "dev"), ("RIOT_API_BASE_URL", url)]))
+        };
+        let errors = with("https://stub.example.com").unwrap_err();
+        assert!(errors[0].contains("RIOT_API_BASE_URL"), "{errors:?}");
+        let (cfg, _) = with("http://127.0.0.1:3999").unwrap();
+        assert_eq!(cfg.riot.base_url.as_deref(), Some("http://127.0.0.1:3999"));
     }
 
     #[test]
