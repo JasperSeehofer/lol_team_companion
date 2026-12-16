@@ -13,6 +13,7 @@ pub mod nav;
 pub mod og;
 pub mod record_table;
 pub mod review_together;
+pub mod solo_sync;
 pub mod survey_prompt;
 pub mod team_gate;
 pub mod tree_graph;
