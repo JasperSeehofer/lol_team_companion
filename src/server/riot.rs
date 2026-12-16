@@ -119,7 +119,9 @@ impl RiotClient {
                 riven::RiotApiConfig::with_key(key.trim()).set_base_url(url),
             )),
             (Some(_), None, _) => {
-                tracing::error!("RIOT_API_BASE_URL is not a loopback address; Riot features are off");
+                tracing::error!(
+                    "RIOT_API_BASE_URL is not a loopback address; Riot features are off"
+                );
                 None
             }
             _ => None,

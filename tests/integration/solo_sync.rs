@@ -527,13 +527,17 @@ async fn the_button_adds_other_queues_and_the_standing() {
     let stub = Stub::with(QUEUE_SOLO, 1..=2);
     stub.lock().unwrap().add(450, [7]);
     let c = client(&serve(&stub).await, plenty());
-    solo_sync::start(&d, c.clone(), p.clone(), true).await.unwrap();
+    solo_sync::start(&d, c.clone(), p.clone(), true)
+        .await
+        .unwrap();
     assert_eq!(finished(&p).await.new_games, 3);
     assert_eq!(
         take_calls(&stub),
         kinds(&[("ids", 2), ("match", 3), ("timeline", 2), ("league", 1)])
     );
-    let all = db::get_solo_matches(&d, &p.user_id, None, 20).await.unwrap();
+    let all = db::get_solo_matches(&d, &p.user_id, None, 20)
+        .await
+        .unwrap();
     assert_eq!(all.len(), 3);
     assert_eq!(stats(&d, &p, 7).await, SoloStats::default());
 
@@ -612,7 +616,10 @@ async fn nothing_of_the_other_players_is_stored() {
         }
         for field in ["puuid", "summonerId", "summonerName", "riotIdGameName"] {
             let v = q[field].as_str().unwrap_or_default();
-            assert!(v.is_empty() || !written.contains(v), "{field} {v} was stored");
+            assert!(
+                v.is_empty() || !written.contains(v),
+                "{field} {v} was stored"
+            );
         }
     }
 }

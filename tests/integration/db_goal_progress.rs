@@ -174,13 +174,15 @@ async fn goal_progress_takes_the_newest_twenty_games() {
         let deaths = if old { 12 } else { 2 };
         insert_match_with_player(&d, &id, &u, 420, 1800, 3, deaths, 3, 200).await;
         let days = if old { 300 + i } else { i };
-        d.query("UPDATE match SET game_end = time::now() - type::duration($ago) WHERE match_id = $mid")
-            .bind(("ago", format!("{days}d")))
-            .bind(("mid", id))
-            .await
-            .unwrap()
-            .check()
-            .unwrap();
+        d.query(
+            "UPDATE match SET game_end = time::now() - type::duration($ago) WHERE match_id = $mid",
+        )
+        .bind(("ago", format!("{days}d")))
+        .bind(("mid", id))
+        .await
+        .unwrap()
+        .check()
+        .unwrap();
     }
     let p = db::compute_goal_progress(&d, &u).await.unwrap();
     let deaths = p.deaths.unwrap();

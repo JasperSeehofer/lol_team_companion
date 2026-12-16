@@ -1236,11 +1236,11 @@ pub async fn update_user_riot(
          last_solo_sync = IF riot_puuid = $puuid { last_solo_sync } ELSE { NONE }, \
          riot_puuid = $puuid, riot_summoner_name = $name",
     )
-        .bind(("user_key", user_key))
-        .bind(("puuid", puuid))
-        .bind(("name", summoner_name))
-        .await?
-        .check()?;
+    .bind(("user_key", user_key))
+    .bind(("puuid", puuid))
+    .bind(("name", summoner_name))
+    .await?
+    .check()?;
     Ok(())
 }
 

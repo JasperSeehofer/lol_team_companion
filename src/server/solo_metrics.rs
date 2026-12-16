@@ -89,9 +89,8 @@ pub fn in_enemy_half(team_id: i32, x: i32, y: i32) -> bool {
 /// Deaths of a player that happened while they were [`AHEAD_GOLD`] or more
 /// ahead of the lane opponent at the last frame before.
 pub fn deaths_while_ahead(deaths_ms: &[i64], me: &[FrameLine], opponent: &[FrameLine]) -> i32 {
-    let gold_before = |lines: &[FrameLine], t: i64| {
-        lines.iter().rev().find(|l| l.at_ms <= t).map(|l| l.gold)
-    };
+    let gold_before =
+        |lines: &[FrameLine], t: i64| lines.iter().rev().find(|l| l.at_ms <= t).map(|l| l.gold);
     deaths_ms
         .iter()
         .filter(|&&t| {
@@ -218,7 +217,14 @@ mod tests {
 
     fn stats_of(puuid: &str) -> SoloStats {
         let (m, t, full) = fixture();
-        from_riot(&m, Some(&t), &full.participants, &full.raw_timeline_events, puuid).unwrap()
+        from_riot(
+            &m,
+            Some(&t),
+            &full.participants,
+            &full.raw_timeline_events,
+            puuid,
+        )
+        .unwrap()
     }
 
     #[test]
@@ -260,7 +266,10 @@ mod tests {
     fn a_player_without_deaths_has_zeros_and_no_first_death() {
         let s = stats_of("synthetic-puuid-02");
         assert_eq!((s.deaths_pre10, s.first_death_ms), (Some(0), None));
-        assert_eq!((s.deaths_while_ahead, s.deaths_enemy_half), (Some(0), Some(0)));
+        assert_eq!(
+            (s.deaths_while_ahead, s.deaths_enemy_half),
+            (Some(0), Some(0))
+        );
     }
 
     #[test]
@@ -301,7 +310,12 @@ mod tests {
 
     #[test]
     fn minute_marks_take_the_first_frame_after_the_mark() {
-        let l = |at_ms: i64| FrameLine { at_ms, cs: 0, gold: 0, xp: 0 };
+        let l = |at_ms: i64| FrameLine {
+            at_ms,
+            cs: 0,
+            gold: 0,
+            xp: 0,
+        };
         let lines = [l(540_150), l(600_170), l(612_000)];
         assert_eq!(at_minute(&lines, 10), Some(l(600_170)));
         // The game ended at 9:45: its last frame is not the 10-minute mark.
@@ -311,7 +325,12 @@ mod tests {
 
     #[test]
     fn ahead_is_measured_before_the_death() {
-        let l = |at_ms: i64, gold: i32| FrameLine { at_ms, cs: 0, gold, xp: 0 };
+        let l = |at_ms: i64, gold: i32| FrameLine {
+            at_ms,
+            cs: 0,
+            gold,
+            xp: 0,
+        };
         let me = [l(0, 500), l(60_000, 1_300), l(120_000, 1_400)];
         let them = [l(0, 500), l(60_000, 1_000), l(120_000, 1_700)];
         assert_eq!(deaths_while_ahead(&[61_000], &me, &them), 1);
@@ -348,7 +367,10 @@ mod tests {
         let s = from_cache(&full.participants, ev, "synthetic-puuid-03", "Ahri").unwrap();
         assert_eq!(s.derived_from.as_deref(), Some(DERIVED_EVENTS));
         assert_eq!((s.deaths_pre10, s.deaths_enemy_half), (Some(2), Some(2)));
-        assert_eq!((s.patch, s.cs_diff_10, s.deaths_while_ahead), (None, None, None));
+        assert_eq!(
+            (s.patch, s.cs_diff_10, s.deaths_while_ahead),
+            (None, None, None)
+        );
         // By champion when the PUUID is not in the list, only when unique.
         assert!(from_cache(&full.participants, ev, "", "ahri").is_some());
         assert!(from_cache(&full.participants, ev, "", "Zed").is_none());
@@ -378,7 +400,10 @@ mod tests {
                 continue;
             }
             assert!(b.puuid.is_empty() && b.summoner_name.is_empty());
-            assert_eq!((&a.champion_name, &a.team_position, a.cs), (&b.champion_name, &b.team_position, b.cs));
+            assert_eq!(
+                (&a.champion_name, &a.team_position, a.cs),
+                (&b.champion_name, &b.team_position, b.cs)
+            );
         }
         let none = withhold_others(&full.participants, "");
         assert!(none.iter().all(|p| p.puuid.is_empty()));

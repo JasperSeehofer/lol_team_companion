@@ -308,8 +308,7 @@ async fn sync_game(
     let platform = riot::platform_from_match_id(match_id).unwrap_or(player.platform);
     if job.score_only {
         let m = client.fetch_match(match_id, platform).await?;
-        let (Some(db), Some(score)) =
-            (db.get(), riot::match_data_for(match_id, &m, &player.puuid))
+        let (Some(db), Some(score)) = (db.get(), riot::match_data_for(match_id, &m, &player.puuid))
         else {
             return Ok(());
         };
@@ -372,11 +371,7 @@ async fn give_up(db: &Surreal<Db>, player: &Player, match_id: &str) -> Result<()
 }
 
 /// One snapshot of the player's ranked standing (league-v4, one request).
-async fn sync_standing(
-    db: &WeakDb,
-    client: &RiotClient,
-    player: &Player,
-) -> Result<(), SyncError> {
+async fn sync_standing(db: &WeakDb, client: &RiotClient, player: &Player) -> Result<(), SyncError> {
     let entries = client
         .fetch_ranked_data(&player.puuid, player.platform)
         .await?;

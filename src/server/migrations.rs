@@ -237,8 +237,7 @@ pub async fn solo_rows_backfill(db: &Surreal<Db>) -> DbResult<()> {
         };
         let (participants, events, _, _) = cached;
         let puuid = row.puuid.unwrap_or_default();
-        if let Some(stats) =
-            solo_metrics::from_cache(&participants, &events, &puuid, &row.champion)
+        if let Some(stats) = solo_metrics::from_cache(&participants, &events, &puuid, &row.champion)
         {
             store::set_solo_stats(db, &row.user.to_sql(), &match_id, &stats).await?;
             filled += 1;

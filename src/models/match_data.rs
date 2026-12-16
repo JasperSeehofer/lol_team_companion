@@ -261,7 +261,10 @@ pub struct MatchParticipant {
 /// The participants as a synced (not opened) game stores them: everyone but
 /// the player it was synced for loses name and PUUID; champion, role, team,
 /// participant number and stats stay (M311, data minimisation).
-pub fn withhold_others(participants: &[MatchParticipant], own_puuid: &str) -> Vec<MatchParticipant> {
+pub fn withhold_others(
+    participants: &[MatchParticipant],
+    own_puuid: &str,
+) -> Vec<MatchParticipant> {
     participants
         .iter()
         .map(|p| {
@@ -911,7 +914,11 @@ mod solo_tests {
         let p = ranked_profile(&g, &["ahri".to_string()]);
         assert_eq!(p.games, 10);
         assert_eq!(p.main_role, Some(("MIDDLE".into(), 7)));
-        let names: Vec<_> = p.core.iter().map(|c| (c.champion.as_str(), c.in_pool)).collect();
+        let names: Vec<_> = p
+            .core
+            .iter()
+            .map(|c| (c.champion.as_str(), c.in_pool))
+            .collect();
         assert_eq!(names, [("Ahri", true), ("Jinx", false)]);
         assert_eq!(p.core[1].position.as_deref(), Some("BOTTOM"));
     }
@@ -953,7 +960,10 @@ mod solo_tests {
         s.state = SoloSyncState::Stopped;
         s.done = 1;
         s.message = Some("Riot is busy.".into());
-        assert_eq!(s.text().as_deref(), Some("1 of 3 games synced. Riot is busy."));
+        assert_eq!(
+            s.text().as_deref(),
+            Some("1 of 3 games synced. Riot is busy.")
+        );
         assert_eq!(SoloSyncStatus::default().text(), None);
     }
 

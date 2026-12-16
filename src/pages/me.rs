@@ -14,9 +14,9 @@ use crate::components::solo_sync::{follow_sync, SoloSyncNotice, SyncSignal};
 use crate::components::ui::{
     AvatarSize, Badge, BadgeTone, Button, ButtonSize, ButtonVariant, Callout, CalloutTone,
     ChampionAvatar, EmptySize, EmptyState, Field, GameResult, GlyphSize, InputKind, PageHeader,
-    PageShell, ReadoutSize, ResultGlyph, Role, SectionHeader, Segment, SegmentSize, SegmentedControl,
-    RoleLabel, Select, SelectOption, Skeleton, SkeletonGroup, SortDir, SortState, SortStatus, SortTh,
-    StatReadout, Switch, Table, Td, TextField, Th, Toast, ToastContext, Tr,
+    PageShell, ReadoutSize, ResultGlyph, Role, RoleLabel, SectionHeader, Segment, SegmentSize,
+    SegmentedControl, Select, SelectOption, Skeleton, SkeletonGroup, SortDir, SortState,
+    SortStatus, SortTh, StatReadout, Switch, Table, Td, TextField, Th, Toast, ToastContext, Tr,
 };
 use crate::models::match_data::{
     queue_label, ChampionTrend, CoreChampion, GoalProgress, GoalProgressPayload, PlayerMatchStats,
@@ -289,9 +289,8 @@ pub fn MyGamesPage() -> impl IntoView {
         res.goals.refetch();
     });
     let asking = RwSignal::new(false);
-    let syncing = Signal::derive(move || {
-        asking.get() || sync_state.get().is_some_and(|s| s.is_running())
-    });
+    let syncing =
+        Signal::derive(move || asking.get() || sync_state.get().is_some_and(|s| s.is_running()));
     let sync = Callback::new(move |_| {
         asking.set(true);
         leptos::task::spawn_local(async move {
