@@ -78,7 +78,8 @@ test.describe("solo sync on visit", () => {
     await add.click();
     await expect(ahri).toContainText("In your pool", { timeout: 15000 });
     await navigateTo(page, "/champion-pool");
-    await expect(page.getByText("Ahri").first()).toBeVisible({ timeout: 15000 });
+    await page.getByRole("tab", { name: /^Mid/ }).click();
+    await expect(page.locator("main").getByText("Ahri", { exact: true }).locator("visible=true").first()).toBeVisible({ timeout: 15000 });
   });
 
   test("opening Learnings starts a sync", async ({ authedPage: page }, info) => {
