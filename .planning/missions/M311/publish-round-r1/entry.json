@@ -1,0 +1,35 @@
+{
+  "id": "m311-r1",
+  "title": "Your ranked games sync on their own",
+  "date": "2026-12-16",
+  "mission": "M311",
+  "status": "open",
+  "summary": "With a linked Riot account, opening My games, Learnings or the start page (the one you see without a team) now brings in every ranked game since the last sync, at most every ten minutes. The first time it takes your last 100. The button stays.\n- Each ranked game keeps your position, side, patch, the champion you faced in lane, and numbers from its timeline: early deaths, CS, gold and experience against that opponent at 10 and 15 minutes, deaths while ahead and in the enemy half. They are stored and in your data download; no page shows them yet, the review pages come next.\n- My games shows your main role and core champions, the queue of each game, and ranked games only until you switch the others on. It offers to add a core champion to your pool and never does so by itself.\n- Privacy page changed: it now says that your ranked games are synced when you open those pages, lists the new fields, and says that the names and Riot account ids of the nine other players are left out of synced games. No storage period changed.\n- In a synced game you see the other players by champion, not by name.\n- Two faults fixed: goals could count older games instead of your newest 20, and the recent list could miss newer ones.\nEverything was tested against invented games. It has not yet run against Riot or with your real games.",
+  "questions": [
+    {
+      "text": "Land this? Your ranked games then sync when you open your own pages, each with role, lane opponent and timeline numbers. The privacy page text changes with it. At the release, stored games are filled in from what is cached; the rest follows at your next visits.",
+      "kind": "merge",
+      "chips": [
+        {
+          "label": "Not yet — I will say what",
+          "free": true,
+          "consequence": "Nothing lands; your words go to the overseer."
+        },
+        {
+          "label": "Land",
+          "consequence": "The branch lands; a release follows behind its own card."
+        }
+      ]
+    }
+  ],
+  "suggested": [["Not yet — I will say what", "Land"]],
+  "kind": ["merge"],
+  "yes": ["Land"],
+  "links": [
+    {"label": "My games after a sync, desktop", "href": "/app/previews/m311-r1/after-me-synced-1280.png", "role": "react"},
+    {"label": "My games after a sync, phone, whole page", "href": "/app/previews/m311-r1/after-me-synced-390-flow.png", "role": "react"},
+    {"label": "Start page while games arrive, phone", "href": "/app/previews/m311-r1/after-home-syncing-390-flow.png", "role": "react"},
+    {"label": "My games before, desktop", "href": "/app/previews/m311-r1/before-me-games-1280.png", "role": "context"},
+    {"label": "Report", "href": "/app/previews/m311-r1/REPORT-R1.md", "role": "context"}
+  ]
+}
