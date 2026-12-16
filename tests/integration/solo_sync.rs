@@ -635,6 +635,7 @@ async fn export_and_deletion_cover_the_new_fields() {
     finished(&p).await;
 
     let export = account::export_user_data(&d, &p.user_id).await.unwrap();
+    let export = &export["data"];
     assert_eq!(export["account"]["solo_sync_flex"], json!(true));
     let game = &export["synced_games"][0];
     let want = serde_json::to_value(expected()).unwrap();

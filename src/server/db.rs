@@ -6258,8 +6258,7 @@ pub async fn get_solo_matches(
         match_id: String,
         queue_id: i32,
         user_id: String,
-        #[allow(dead_code)]
-        game_end: Option<Datetime>, // selected for ORDER BY (Rule 40)
+        game_end: Option<Datetime>,
         champion: String,
         kills: i32,
         deaths: i32,
@@ -6271,30 +6270,24 @@ pub async fn get_solo_matches(
     }
 
     let user_key = user_id.strip_prefix("user:").unwrap_or(user_id).to_string();
-    // Alias RecordId fields + include game_end for ORDER BY (Rule 40: ORDER BY field must be in SELECT)
-    const BASE_SELECT: &str = "SELECT id, match.match_id AS match_id, match.queue_id AS queue_id, <string>user AS user_id, \
-         match.game_end AS game_end, \
-         champion, kills, deaths, assists, cs, vision_score, damage, win \
-         FROM player_match WHERE user = type::record('user', $user_key)";
-
-    let rows: Vec<DbSoloMatch> = if let Some(queues) = queues {
-        let mut result = db
-            .query(format!(
-                "{BASE_SELECT} AND match.queue_id IN $queues ORDER BY game_end DESC LIMIT $limit"
-            ))
-            .bind(("user_key", user_key))
-            .bind(("queues", queues.to_vec()))
-            .bind(("limit", limit))
-            .await?;
-        result.take(0).unwrap_or_default()
-    } else {
-        let mut result = db
-            .query(format!("{BASE_SELECT} ORDER BY game_end DESC LIMIT $limit"))
-            .bind(("user_key", user_key))
-            .bind(("limit", limit))
-            .await?;
-        result.take(0).unwrap_or_default()
-    };
+    // Sorted and cut in Rust: `ORDER BY` on an alias of the linked
+    // `match.game_end` does not order the rows in SurrealDB 3 (M311, found by
+    // `solo_sync::a_sync_stops_at_a_known_game`), so a `LIMIT` in the query
+    // kept arbitrary games.
+    let mut result = db
+        .query(
+            "SELECT id, match.match_id AS match_id, match.queue_id AS queue_id, \
+             <string>user AS user_id, match.game_end AS game_end, \
+             champion, kills, deaths, assists, cs, vision_score, damage, win \
+             FROM player_match WHERE user = type::record('user', $user_key) \
+             AND ($queues = NONE OR match.queue_id IN $queues)",
+        )
+        .bind(("user_key", user_key))
+        .bind(("queues", queues.map(<[i32]>::to_vec)))
+        .await?;
+    let mut rows: Vec<DbSoloMatch> = result.take(0).unwrap_or_default();
+    rows.sort_by_key(|r| std::cmp::Reverse(r.game_end.as_ref().map(|d| d.timestamp_millis())));
+    rows.truncate(limit.max(0) as usize);
 
     Ok(rows
         .into_iter()
