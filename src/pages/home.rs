@@ -609,6 +609,10 @@ pub fn HomePage() -> impl IntoView {
         },
         |(guide, match_id)| get_home(guide, match_id),
     );
+    // The start page syncs a linked player's ranked games (M311). Held here,
+    // above the Suspense, so drawing the page again does not start over.
+    let sync_state: crate::components::solo_sync::SyncSignal = RwSignal::new(None);
+    let on_synced = Callback::new(move |_| home.refetch());
     view! {
         <Suspense fallback=|| view! {
             <PageShell>
@@ -622,7 +626,7 @@ pub fn HomePage() -> impl IntoView {
             {move || Suspend::new(async move {
                 match home.await {
                     Ok(Home::SignedOut) => view! { <AccountDeletedNote /> <Landing /> }.into_any(),
-                    Ok(Home::NoTeam { username, guide }) => view! { <NoTeamHome username=username guide=guide on_change=Callback::new(move |_| home.refetch()) /> }.into_any(),
+                    Ok(Home::NoTeam { username, guide }) => view! { <NoTeamHome username=username guide=guide sync_state=sync_state on_synced=on_synced on_change=Callback::new(move |_| home.refetch()) /> }.into_any(),
                     Ok(Home::Team(md, guide)) => view! { <MatchDayView md=*md guide=guide on_change=Callback::new(move |_| home.refetch()) /> }.into_any(),
                     Err(_) => view! {
                         <PageShell>
@@ -656,12 +660,19 @@ fn AccountDeletedNote() -> impl IntoView {
 /// Signed in without a team: where Match Day comes from, and the personal
 /// pages that work already.
 #[component]
-fn NoTeamHome(username: String, guide: HomeGuide, on_change: Callback<()>) -> impl IntoView {
+fn NoTeamHome(
+    username: String,
+    guide: HomeGuide,
+    sync_state: crate::components::solo_sync::SyncSignal,
+    on_synced: Callback<()>,
+    on_change: Callback<()>,
+) -> impl IntoView {
     let has_welcome = guide.welcome.is_some();
     let has_list = guide.checklist.is_some();
     view! {
         <PageShell width=PageWidth::Standard>
             <PageHeader title="Match Day" eyebrow=format!("Signed in as {username}") />
+            <crate::components::solo_sync::SoloSyncNotice signal=sync_state on_done=on_synced />
             {guide.welcome.clone().map(|w| view! { <WelcomePanel welcome=w primary=true on_change=on_change /> })}
             {guide.checklist.clone().map(|items| view! {
                 <GettingStarted

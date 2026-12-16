@@ -232,6 +232,8 @@ pub fn PersonalLearningsPage() -> impl IntoView {
         }
     });
     let learnings = Resource::new(|| (), |_| list_learnings());
+    let sync_state: crate::components::solo_sync::SyncSignal = RwSignal::new(None);
+    let on_synced = Callback::new(move |_| learnings.refetch());
     let kind = RwSignal::new("all".to_string());
     let tag = RwSignal::new("all".to_string());
     let mut tag_options = vec![SelectOption::new("all", "All tags")];
@@ -302,6 +304,7 @@ pub fn PersonalLearningsPage() -> impl IntoView {
                 }
                 actions=move || view! { <Button variant=ButtonVariant::Primary href="/personal-learnings/new" attr:data-testid="new-learning">"New learning"</Button> }
             />
+            <crate::components::solo_sync::SoloSyncNotice signal=sync_state on_done=on_synced />
             <div class="mb-6 flex flex-wrap items-end gap-4">
                 <SegmentedControl id="learning-kind" label="Kind of learning" options=vec![Segment::new("all", "All"), Segment::new("general", "General"), Segment::new("champion", "Champion"), Segment::new("matchup", "Matchup")] value=kind size=SegmentSize::Sm />
                 <Field id="learning-tag" label="Tag">

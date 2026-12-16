@@ -14,6 +14,11 @@
 //! and every call fails with a friendly message; a wrong (e.g. dummy) key is
 //! rejected by Riot with 401/403, which `authz::server_err` also turns into a
 //! friendly message.
+//!
+//! Test seam (M311): `RIOT_API_BASE_URL` (or [`RiotClient::with_base_url`])
+//! points the same client at a stub server on this machine. The requests,
+//! their paths, riven's parsing and the budget are then the real ones; only
+//! loopback addresses are accepted, so the key never goes anywhere else.
 
 use std::time::Duration;
 
@@ -57,6 +62,26 @@ impl From<riven::RiotApiError> for RiotError {
     }
 }
 
+/// Requests a background sync leaves in the budget for people who are
+/// waiting for an answer (linking an account, opening a game) (M311).
+pub const SYNC_RESERVE: u32 = 12;
+
+/// Match ids per page: the most Riot returns for one request.
+pub const MATCH_ID_PAGE: u32 = 100;
+
+/// `url` when it is `http://127.0.0.1:<port>` or `http://localhost:<port>`
+/// (a trailing slash is dropped); `None` for any other address.
+pub fn loopback_base_url(url: &str) -> Option<String> {
+    let url = url.trim().trim_end_matches('/');
+    let port = url
+        .strip_prefix("http://127.0.0.1:")
+        .or_else(|| url.strip_prefix("http://localhost:"))?;
+    port.parse::<u16>()
+        .ok()
+        .filter(|p| *p > 0)
+        .map(|_| url.to_string())
+}
+
 /// Requests one match-history sync makes: the ID list plus 20 matches.
 pub const MATCH_HISTORY_REQUESTS: u32 = 21;
 
@@ -78,10 +103,30 @@ impl RiotClient {
 
     /// Build from the validated configuration (`config::AppConfig`).
     pub fn from_config(cfg: &crate::server::config::RiotConfig) -> Self {
-        Self::new(
-            cfg.api_key.clone(),
-            RiotBudget::new(cfg.budget_per_sec, cfg.budget_per_min),
-        )
+        let budget = RiotBudget::new(cfg.budget_per_sec, cfg.budget_per_min);
+        match &cfg.base_url {
+            Some(url) => Self::with_base_url(cfg.api_key.clone(), budget, url),
+            None => Self::new(cfg.api_key.clone(), budget),
+        }
+    }
+
+    /// A client that sends its requests to a stub on this machine instead of
+    /// Riot. An address that is not loopback leaves the client unconfigured.
+    pub fn with_base_url(key: Option<String>, budget: RiotBudget, url: &str) -> Self {
+        let mut client = Self::new(key.clone(), budget);
+        client.api = match (client.api, loopback_base_url(url), key) {
+            (Some(_), Some(url), Some(key)) => Some(riven::RiotApi::new(
+                riven::RiotApiConfig::with_key(key.trim()).set_base_url(url),
+            )),
+            (Some(_), None, _) => {
+                tracing::error!(
+                    "RIOT_API_BASE_URL is not a loopback address; Riot features are off"
+                );
+                None
+            }
+            _ => None,
+        };
+        client
     }
 
     /// A client for `key` (`None` or blank: not configured).
@@ -183,27 +228,40 @@ impl RiotClient {
                 continue;
             };
 
-            let participant = m.info.participants.iter().find(|p| p.puuid == puuid);
-
-            let Some(p) = participant else { continue };
-
-            results.push(MatchData {
-                match_id: mid,
-                queue_id: u16::from(m.info.queue_id) as i32,
-                game_duration: m.info.game_duration as i32,
-                game_end_epoch_ms: m.info.game_end_timestamp,
-                champion: p.champion_name.clone(),
-                kills: p.kills,
-                deaths: p.deaths,
-                assists: p.assists,
-                cs: p.total_minions_killed + p.neutral_minions_killed,
-                vision_score: p.vision_score,
-                damage: p.total_damage_dealt_to_champions,
-                win: p.win,
-            });
+            let Some(row) = match_data_for(&mid, &m, puuid) else {
+                continue;
+            };
+            results.push(row);
         }
 
         Ok(results)
+    }
+
+    /// One page of a player's match ids in one queue (`None`: any queue),
+    /// newest first (one request). `start` counts from the newest game.
+    pub async fn match_ids(
+        &self,
+        puuid: &str,
+        queue_id: Option<i32>,
+        start: u32,
+        count: u32,
+        platform: PlatformRoute,
+    ) -> Result<Vec<String>, RiotError> {
+        let api = self.api()?;
+        self.take().await?;
+        Ok(api
+            .match_v5()
+            .get_match_ids_by_puuid(
+                platform.to_regional(),
+                puuid,
+                Some(count.min(MATCH_ID_PAGE) as i32),
+                None,
+                queue_id.map(|q| riven::consts::Queue::from(q as u16)),
+                None,
+                Some(start as i32),
+                None,
+            )
+            .await?)
     }
 
     /// Fetch champion mastery data for a player by PUUID.
@@ -323,6 +381,20 @@ impl RiotClient {
             .collect())
     }
 
+    /// Fetch a game without its timeline (one request from the global budget).
+    pub async fn fetch_match(
+        &self,
+        match_id: &str,
+        platform: PlatformRoute,
+    ) -> Result<riven::models::match_v5::Match, RiotError> {
+        let api = self.api()?;
+        self.take().await?;
+        api.match_v5()
+            .get_match(platform.to_regional(), match_id)
+            .await?
+            .ok_or_else(|| RiotError::Api(format!("Match {match_id} not found")))
+    }
+
     /// Fetch a game and its timeline from Match-V5 (two requests from the
     /// global budget). `None` for the timeline: Riot has none for it.
     pub async fn fetch_match_and_timeline(
@@ -337,15 +409,12 @@ impl RiotClient {
         RiotError,
     > {
         let api = self.api()?;
-        let regional = platform.to_regional();
+        let m = self.fetch_match(match_id, platform).await?;
         self.take().await?;
-        let m = api
+        let timeline = api
             .match_v5()
-            .get_match(regional, match_id)
-            .await?
-            .ok_or_else(|| RiotError::Api(format!("Match {match_id} not found")))?;
-        self.take().await?;
-        let timeline = api.match_v5().get_timeline(regional, match_id).await?;
+            .get_timeline(platform.to_regional(), match_id)
+            .await?;
         Ok((m, timeline))
     }
 
@@ -357,6 +426,44 @@ impl RiotClient {
         let (m, timeline) = self.fetch_match_and_timeline(match_id, platform).await?;
         Ok(full_match_from_riot(match_id, &m, timeline.as_ref()))
     }
+}
+
+/// The score line of the player `puuid` in a fetched game; `None` when they
+/// are not in it.
+pub fn match_data_for(
+    match_id: &str,
+    m: &riven::models::match_v5::Match,
+    puuid: &str,
+) -> Option<MatchData> {
+    let p = m.info.participants.iter().find(|p| p.puuid == puuid)?;
+    Some(MatchData {
+        match_id: match_id.to_string(),
+        queue_id: u16::from(m.info.queue_id) as i32,
+        game_duration: m.info.game_duration as i32,
+        game_end_epoch_ms: m.info.game_end_timestamp,
+        champion: p.champion_name.clone(),
+        kills: p.kills,
+        deaths: p.deaths,
+        assists: p.assists,
+        cs: p.total_minions_killed + p.neutral_minions_killed,
+        vision_score: p.vision_score,
+        damage: p.total_damage_dealt_to_champions,
+        win: p.win,
+    })
+}
+
+/// The enemy in the same position as `user`; `None` when Riot gave no
+/// position or nobody on the other side has it.
+pub fn lane_opponent<'a>(
+    participants: &'a [MatchParticipant],
+    user: &MatchParticipant,
+) -> Option<&'a MatchParticipant> {
+    if user.team_position.is_empty() {
+        return None;
+    }
+    participants
+        .iter()
+        .find(|p| p.team_id != user.team_id && p.team_position == user.team_position)
 }
 
 /// All ten participants of a Match-V5 game.
@@ -589,6 +696,7 @@ fn mark_kills(mut raw_events: Vec<TimelineEvent>) -> Vec<TimelineEvent> {
     raw_events
 }
 
+#[derive(Clone, Debug)]
 pub struct MatchData {
     pub match_id: String,
     pub queue_id: i32,
@@ -771,13 +879,7 @@ pub fn compute_performance(
         / 10.0;
 
     // Lane opponent: same position, opposite team
-    let lane_opponent = if !user.team_position.is_empty() {
-        participants
-            .iter()
-            .find(|p| p.team_id != user.team_id && p.team_position == user.team_position)
-    } else {
-        None
-    };
+    let lane_opponent = lane_opponent(participants, user);
 
     PerformanceStats {
         damage_share_pct,
@@ -1159,6 +1261,31 @@ mod tests {
             .map(|e| (e.timestamp_ms, e.participant_id, e.event_type.as_str()))
             .collect();
         assert_eq!(got, vec![(400_000, Some(1), RECALL_EVENT_TYPE)]);
+    }
+
+    #[test]
+    fn the_base_url_is_loopback_only() {
+        assert_eq!(
+            loopback_base_url("http://127.0.0.1:3999/").as_deref(),
+            Some("http://127.0.0.1:3999")
+        );
+        assert!(loopback_base_url("http://localhost:3999").is_some());
+        for bad in [
+            "https://example.com",
+            "http://127.0.0.1",
+            "http://127.0.0.1:0",
+            "http://127.0.0.1:80@example.com",
+            "http://127.0.0.1.example.com:80",
+            "http://127.0.0.1:3999/path",
+            "",
+        ] {
+            assert!(loopback_base_url(bad).is_none(), "{bad}");
+        }
+        let key = || Some("RGAPI-dummy".to_string());
+        let budget = || RiotBudget::new(20, 50);
+        assert!(!RiotClient::with_base_url(key(), budget(), "https://example.com").is_configured());
+        assert!(RiotClient::with_base_url(key(), budget(), "http://127.0.0.1:1").is_configured());
+        assert!(!RiotClient::with_base_url(None, budget(), "http://127.0.0.1:1").is_configured());
     }
 
     #[test]

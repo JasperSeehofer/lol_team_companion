@@ -1,6 +1,6 @@
 # Riot registration check
 
-Team Companion is already registered on the Riot Developer Portal. This page describes what the code does today (branch state at M8, October 2026) so the owner can compare it with the registered product description and update the registration where it differs. It replaces a fresh application. Nothing here has been sent to Riot.
+Team Companion is already registered on the Riot Developer Portal. This page describes what the code does today (branch state at M8, October 2026; the solo sync of M311, December 2026, included) so the owner can compare it with the registered product description and update the registration where it differs. It replaces a fresh application. Nothing here has been sent to Riot.
 
 How to use it: open the product on the portal next to this page and walk the sections in order. Every place where the registration says something else is either a registration update or a question for the maintainer.
 
@@ -20,20 +20,22 @@ All calls go through one server-side client (`src/server/riot.rs`, riven 2.x). T
 | API | Method (riven) | Endpoint | Used for | Requests | Where |
 |---|---|---|---|---|---|
 | ACCOUNT-V1 | `account_v1().get_by_riot_id` | `/riot/account/v1/accounts/by-riot-id/{gameName}/{tagLine}` | Link a player's own Riot ID on the profile; look up an opponent's player for a dossier | 1 per lookup | `profile.rs`, `opponents.rs` |
-| MATCH-V5 | `match_v5().get_match_ids_by_puuid` (count 20, optional queue) | `/lol/match/v5/matches/by-puuid/{puuid}/ids` | Recent games of the team's own players (also offered when a review is started); recent games of a scouted opponent | 1 per sync | `me.rs`, `stats.rs`, `post_game.rs`, `opponents.rs` |
-| MATCH-V5 | `match_v5().get_match` | `/lol/match/v5/matches/{matchId}` | Stats of each listed game; the full scoreboard of one game | up to 20 per sync, 1 per opened game | same, `match_detail.rs` |
-| MATCH-V5 | `match_v5().get_timeline` | `/lol/match/v5/matches/{matchId}/timeline` | Kills, objectives and structures for the review of one game (Sand Table frames: storage only, no UI yet) | 1 per opened game | `match_detail.rs` |
-| LEAGUE-V4 | `league_v4().get_league_entries_by_puuid` | `/lol/league/v4/entries/by-puuid/{puuid}` | Ranked standing of the signed-in player | 1 per sync | `me.rs` |
+| MATCH-V5 | `match_v5().get_match_ids_by_puuid` (count 100, start, queue 420, and 440 when the player turned Flex on) | `/lol/match/v5/matches/by-puuid/{puuid}/ids` | Which ranked games of the signed-in player are new (M311) | 1 per sync on a visit, usually; a further page only when a whole page of 100 is new | `solo_sync.rs` |
+| MATCH-V5 | `match_v5().get_match_ids_by_puuid` (count 20, optional queue) | `/lol/match/v5/matches/by-puuid/{puuid}/ids` | Recent games of the team's own players (also offered when a review is started); recent games of a scouted opponent | 1 per sync | `solo_sync.rs` (the button), `stats.rs`, `post_game.rs`, `opponents.rs` |
+| MATCH-V5 | `match_v5().get_match` | `/lol/match/v5/matches/{matchId}` | Stats of each listed game; the full scoreboard of one game | 1 per new game of the player, up to 20 per team member in a team sync, 1 per opened game that is not cached | same, `match_detail.rs` |
+| MATCH-V5 | `match_v5().get_timeline` | `/lol/match/v5/matches/{matchId}/timeline` | Kills, objectives and structures for the review of one game (Sand Table frames: storage only, no UI yet) | 1 per new ranked game of the player (M311), 1 per opened game that is not cached | `solo_sync.rs`, `match_detail.rs` |
+| LEAGUE-V4 | `league_v4().get_league_entries_by_puuid` | `/lol/league/v4/entries/by-puuid/{puuid}` | Ranked standing of the signed-in player | 1 per sync that found a new game, and per press of the button | `solo_sync.rs` |
 | CHAMPION-MASTERY-V4 | `champion_mastery_v4().get_all_champion_masteries_by_puuid` | `/lol/champion-mastery/v4/champion-masteries/by-puuid/{puuid}` | Champion pool of a scouted opponent's player | 1 per lookup | `opponents.rs` |
 
 Not used: SUMMONER-V4, SPECTATOR-V5, CLASH, TOURNAMENT, Riot Sign-On. Data Dragon (patch versions, champion list, champion and item images) is fetched by the server once per patch and served from Team Companion's own domain.
 
-Request sizes: a player sync is 1 + 20 match requests (+ 1 ranked); a team sync about five times that; an opponent lookup 1 + 20 + 1 (mastery); opening a game 2 (match + timeline), cached afterwards.
+Request sizes: a player sync is 1 id page + 2 per new ranked game (match and timeline) + 1 ranked when there was one, so 1 request when nothing is new; the first sync of a player at most 1 + 200 + 1. The button adds 1 id page and 1 per new game in other queues. A team sync is 1 + 20 per linked member; an opponent lookup 1 + 20 + 1 (mastery); opening a game 2 (match + timeline), cached afterwards.
 
 ## 3. Rate budget
 
 - Every Riot call is started by a person (sync, link, lookup, opening a game). There is no crawler and no scheduled polling.
-- Per client IP: `Bucket::Riot`, 30 requests then one every 2 s. Per user: one player sync a minute; per team: one team sync a minute.
+- **Sync on visit (M311) is user-triggered.** A signed-in player with a linked account who opens one of their own pages (`/me`, `/personal-learnings`, or the start page without a team) starts a sync of their own ranked games when their last finished one is more than 10 minutes old. Nobody's games are fetched while they are away: without a visit there is no request. The requests of one sync run in a task after the page has answered, stop when the shared budget runs low (12 requests are left for others) and go on at the player's next visit. No server-side scheduler calls Riot.
+- Per client IP: `Bucket::Riot`, 30 requests then one every 2 s. Per user: one player sync a minute (by a visit or the button); per team: one team sync a minute.
 - Process-wide budget (`RiotBudget`) under the application limit: defaults 20 per second and 50 per minute with a two-minute burst (development key). For the production key the operator sets `RIOT_GLOBAL_BUDGET_PER_SEC` / `_PER_MIN` (the template suggests 45 / 2400 for limits of 500 per 10 s and 30,000 per 10 min; see `deploy/env.production.example`). A job checks the headroom first and stops with "Riot is busy, try again in N s" instead of stalling. riven also follows Riot's rate-limit headers.
 - Expected volume in the closed beta: 5 to 20 teams of about 6 accounts; a few thousand requests on busy days, peaks of a few hundred per minute. [OWNER: compare with the volume stated in the registration.]
 
@@ -41,15 +43,16 @@ Request sizes: a player sync is 1 + 20 match requests (+ 1 ranked); a team sync 
 
 | Data | Stored as | Kept |
 |---|---|---|
-| Linked player: Riot ID, PUUID, region | `user` | until the account is deleted (or relinked) |
-| Synced games of a linked player: champion, K/D/A, CS, vision, damage, result, game end | `match`, `player_match` | per player: until the account is deleted; the `match` row (id, queue, duration) is shared and stays while any player's synced games use it, then is deleted 12 months after the game |
+| Linked player: Riot ID, PUUID, region, and the ids of own ranked games Riot did not deliver (until they arrive) | `user` | until the account is deleted (or relinked) |
+| Synced games of a linked player: champion, K/D/A, CS, vision, damage, result, game end. For ranked games since M311 also the player's position and side, the patch, the lane opponent's **champion** (never who they were), and numbers derived once from the timeline: deaths before 10 minutes, time of the first death, CS / gold / XP difference to the lane opponent at 10 and 15 minutes, deaths while ahead in gold, deaths in the enemy half. The per-minute frames are read for this and not stored | `match`, `player_match` | per player: until the account is deleted; the `match` row (id, queue, duration) is shared and stays while any player's synced games use it, then is deleted 12 months after the game |
+| Ranked games synced for a player and not opened (M311): the scoreboard and timeline events, with the **names and PUUIDs of the nine other players left out** | `match_detail`, `match_timeline_event` | the same cache and the same 12 months |
 | Opened games: all ten participants' public match data (names, PUUIDs, champions, items, stats) and the timeline events | `match_detail`, `match_timeline_event` | shared cache, **deleted 12 months after it was fetched** (nightly task, `MATCH_CACHE_RETENTION_DAYS=365`) |
-| Ranked snapshots of a linked player | `ranked_snapshot` | until the account is deleted |
+| Ranked snapshots of a linked player | `ranked_snapshot` | **12 months after the sync** (the same nightly task and setting as the match cache, `snapshotted_at`), or until the account is deleted |
 | Scouted opponents: player names, Riot IDs, PUUIDs, recent champions, mastery and role data | `opponent_player` | until the team deletes the dossier or the team is deleted |
 | Sand Table replays (positions and events of all ten players, with PUUIDs) | `replay*` | until the team deletes it (no import UI yet) |
 | Backups of the whole database | encrypted (rclone crypt) on a Hetzner Storage Box | 30 days |
 
-Retention of the shared match caches (owner's decision, 12 October 2026): **12 months**. A task in the server deletes cached games (`match_detail` with their `match_timeline_event` rows) 12 months after they were fetched, a minute after every start and then every 24 hours, in batches of 50 games, and logs the counts; `match` rows that no player's synced games use any more go 12 months after the game (a row without a recorded end time stays). The limit is the `MATCH_CACHE_RETENTION_DAYS` setting (default 365) and the privacy page states it. A player's own synced games and ranked snapshots are kept until the account is deleted, and scouting dossiers until the team deletes them. [OWNER: if the registration states a retention period, make it match.]
+Retention of the shared match caches (owner's decision, 12 October 2026): **12 months**. A task in the server deletes cached games (`match_detail` with their `match_timeline_event` rows) 12 months after they were fetched, a minute after every start and then every 24 hours, in batches of 50 games, and logs the counts; `match` rows that no player's synced games use any more go 12 months after the game (a row without a recorded end time stays). The limit is the `MATCH_CACHE_RETENTION_DAYS` setting (default 365) and the privacy page states it. Ranked snapshots go with the same task, 12 months after the sync that stored them. A player's own synced games are kept until the account is deleted, and scouting dossiers until the team deletes them. [OWNER: if the registration states a retention period, make it match; this page said until December 2026 that ranked snapshots stay until the account is deleted, the code has deleted them after 12 months since M141.]
 
 Account holders can download everything about themselves and delete their account on the profile (M8); deletion removes their Riot link, synced games and ranked snapshots at once and from backups within 30 days.
 

@@ -1,0 +1,69 @@
+{
+  "id": "m311-r1",
+  "title": "Your ranked games sync on their own",
+  "date": "2026-12-16",
+  "mission": "M311",
+  "status": "open",
+  "summary": "When you open My games, Learnings or your start page, every new ranked game now comes in by itself.\nMy games also shows your main role, your core champions and the queue of each game.\nEach game also stores lane opponent and timeline numbers; the review pages that show them come next.\nPrivacy page changed: it describes the synced games and how long your Riot name can stay in cached scoreboards.\nSix decisions were made for you; only the 100-game first sync is hard to change later.\nTested on invented games only; nothing has run against the real Riot service.\nDetails and known limits: see the report.",
+  "questions": [
+    {
+      "text": "Land this? Your ranked games then sync when you open your own pages, each with role, lane opponent and timeline numbers. The privacy page text changes with it. The first sync stops at your last 100 games, and that is hard to change later. Nothing has run on real games yet.",
+      "kind": "merge",
+      "chips": [
+        {
+          "label": "Not yet",
+          "consequence": "Nothing lands."
+        },
+        {
+          "label": "Land",
+          "consequence": "The branch lands; a release follows behind its own card."
+        },
+        {
+          "label": "Something else, I will write it",
+          "free": true,
+          "consequence": "Nothing lands; your words go to the overseer."
+        }
+      ]
+    }
+  ],
+  "suggested": [
+    [
+      "Not yet",
+      "Land",
+      "Something else, I will write it"
+    ]
+  ],
+  "kind": [
+    "merge"
+  ],
+  "yes": [
+    "Land"
+  ],
+  "links": [
+    {
+      "label": "My games after a sync, desktop (react)",
+      "href": "/app/previews/m311-r1/after-me-synced-1280.png",
+      "role": "react"
+    },
+    {
+      "label": "My games after a sync, phone, first screen (react)",
+      "href": "/app/previews/m311-r1/after-me-synced-390-flow.png",
+      "role": "react"
+    },
+    {
+      "label": "Start page while games arrive, phone (react)",
+      "href": "/app/previews/m311-r1/after-home-syncing-390-flow.png",
+      "role": "react"
+    },
+    {
+      "label": "My games before, desktop (context)",
+      "href": "/app/previews/m311-r1/before-me-games-1280.png",
+      "role": "context"
+    },
+    {
+      "label": "Report (context)",
+      "href": "/app/previews/m311-r1/REPORT-R1.md",
+      "role": "context"
+    }
+  ]
+}

@@ -157,3 +157,35 @@ async fn goal_progress_queue_isolation_solo_only() {
     );
     assert!(cs.current_value.is_none());
 }
+
+/// M311: "the last 20" are the newest 20 by when they ended, whatever order
+/// they were stored in (the rows were cut unsorted before).
+#[tokio::test]
+async fn goal_progress_takes_the_newest_twenty_games() {
+    let d = common::test_db().await;
+    let u = make_user(&d, "newest").await;
+    db::upsert_personal_goal(&d, &u, "deaths_per_game", "4")
+        .await
+        .unwrap();
+    // Five old games with 12 deaths around twenty recent ones with 2.
+    for i in 0..25i64 {
+        let old = i % 5 == 0;
+        let id = format!("EUW1_{i}");
+        let deaths = if old { 12 } else { 2 };
+        insert_match_with_player(&d, &id, &u, 420, 1800, 3, deaths, 3, 200).await;
+        let days = if old { 300 + i } else { i };
+        d.query(
+            "UPDATE match SET game_end = time::now() - type::duration($ago) WHERE match_id = $mid",
+        )
+        .bind(("ago", format!("{days}d")))
+        .bind(("mid", id))
+        .await
+        .unwrap()
+        .check()
+        .unwrap();
+    }
+    let p = db::compute_goal_progress(&d, &u).await.unwrap();
+    let deaths = p.deaths.unwrap();
+    assert_eq!(deaths.game_count, 20);
+    assert_eq!(deaths.current_value, Some(2.0));
+}

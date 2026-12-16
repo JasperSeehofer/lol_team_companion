@@ -25,6 +25,217 @@ pub struct PlayerMatchStats {
     pub vision_score: i32,
     pub damage: i32,
     pub win: bool,
+    /// Riot's queue id (420 Solo/Duo, 440 Flex, ...).
+    pub queue_id: i32,
+}
+
+/// The ranked queues (M311): what the visit sync fetches and "ranked only"
+/// shows. Flex is fetched only when the player turned it on.
+pub const QUEUE_SOLO: i32 = 420;
+pub const QUEUE_FLEX: i32 = 440;
+
+/// A queue's name in words.
+pub fn queue_label(queue_id: i32) -> &'static str {
+    match queue_id {
+        QUEUE_SOLO => "Solo/Duo",
+        QUEUE_FLEX => "Flex",
+        450 => "ARAM",
+        400 => "Normal draft",
+        430 => "Normal blind",
+        490 => "Quickplay",
+        700 => "Clash",
+        _ => "Other queue",
+    }
+}
+
+/// Where the derived block of a [`SoloStats`] came from
+/// (`player_match.derived_from`; unset = not computed yet).
+pub const DERIVED_TIMELINE: &str = "timeline";
+/// From a timeline cached before M311: events only, so nothing that needs
+/// the per-minute frames. The next sync completes it.
+pub const DERIVED_EVENTS: &str = "events";
+/// Riot has no timeline for the game: there is nothing more to compute.
+pub const DERIVED_NONE: &str = "none";
+
+/// What one ranked game says about the signed-in player beyond the score
+/// line (M311): role, lane opponent's champion and the numbers derived from
+/// the timeline once, when the game is synced (`server::solo_metrics`).
+/// Never who the opponent was: champion and position only. Differences are
+/// the player minus the lane opponent. `None` means "cannot be told" (the
+/// game ended earlier, no lane opponent, no timeline), never zero.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "ssr", derive(surrealdb_types_derive::SurrealValue))]
+pub struct SoloStats {
+    /// Riot's spelling: TOP, JUNGLE, MIDDLE, BOTTOM, UTILITY.
+    pub team_position: Option<String>,
+    /// "blue" or "red".
+    pub side: Option<String>,
+    /// Major and minor version, "15.24".
+    pub patch: Option<String>,
+    pub lane_opponent_champion: Option<String>,
+    pub deaths_pre10: Option<i32>,
+    pub first_death_ms: Option<i64>,
+    pub cs_diff_10: Option<i32>,
+    pub cs_diff_15: Option<i32>,
+    pub gold_diff_10: Option<i32>,
+    pub gold_diff_15: Option<i32>,
+    pub xp_diff_10: Option<i32>,
+    pub xp_diff_15: Option<i32>,
+    pub deaths_while_ahead: Option<i32>,
+    pub deaths_enemy_half: Option<i32>,
+    pub derived_from: Option<String>,
+}
+
+/// Where a visit's or a button's sync stands (M311, `server::solo_sync`).
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct SoloSyncStatus {
+    pub state: SoloSyncState,
+    /// Games Riot has that were not stored yet when the sync began.
+    pub new_games: u32,
+    /// Stored games this sync completes (their numbers were missing).
+    pub older_games: u32,
+    /// Games finished so far, new and older.
+    pub done: u32,
+    /// Why it stopped early, in words for the player.
+    pub message: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum SoloSyncState {
+    /// Nothing to do: synced a moment ago, no Riot account, Riot off.
+    #[default]
+    Idle,
+    Running,
+    Done,
+    /// Stopped early (Riot busy or failing); the next visit continues.
+    Stopped,
+}
+
+impl SoloSyncStatus {
+    pub fn is_running(&self) -> bool {
+        self.state == SoloSyncState::Running
+    }
+
+    /// What the notice says; `None` when there is nothing to say.
+    pub fn text(&self) -> Option<String> {
+        let games = |n: u32| if n == 1 { "game" } else { "games" };
+        let (new, older) = (self.new_games, self.older_games);
+        match self.state {
+            SoloSyncState::Idle => None,
+            SoloSyncState::Running if new > 0 => {
+                Some(format!("Syncing {new} new {} from Riot", games(new)))
+            }
+            SoloSyncState::Running if older > 0 => Some(format!(
+                "Syncing missing details of {older} stored {}",
+                games(older)
+            )),
+            SoloSyncState::Running => Some("Looking for new games".to_string()),
+            SoloSyncState::Done if new > 0 => Some(format!("{new} new {} synced", games(new))),
+            SoloSyncState::Done if older > 0 => {
+                Some(format!("{older} stored {} completed", games(older)))
+            }
+            SoloSyncState::Done => None,
+            SoloSyncState::Stopped => self.message.as_ref().map(|m| {
+                let total = new + older;
+                if total == 0 {
+                    m.clone()
+                } else {
+                    format!("{} of {total} {} synced. {m}", self.done, games(total))
+                }
+            }),
+        }
+    }
+}
+
+/// One ranked game as the derived profile reads it (M311).
+#[derive(Clone, Debug, PartialEq)]
+pub struct RankedGame {
+    pub champion: String,
+    /// Riot's spelling; empty when it is not known.
+    pub position: String,
+}
+
+/// How many of the latest ranked games the derived profile looks at.
+pub const PROFILE_GAMES: usize = 50;
+/// The core pool covers this share of those games, in percent.
+pub const CORE_POOL_SHARE: usize = 80;
+/// And never names more champions than this.
+pub const CORE_POOL_MAX: usize = 5;
+
+/// Main role and core champions, worked out from the stored ranked games
+/// each time they are shown (M311); nothing of it is stored.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct RankedProfile {
+    /// Ranked games looked at (at most [`PROFILE_GAMES`]).
+    pub games: u32,
+    /// Riot's spelling of the most played position, with its games.
+    pub main_role: Option<(String, u32)>,
+    /// Games whose position is known.
+    pub placed_games: u32,
+    pub core: Vec<CoreChampion>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct CoreChampion {
+    pub champion: String,
+    pub games: u32,
+    /// The position it was played most in (Riot's spelling).
+    pub position: Option<String>,
+    /// Already in the user's champion pool, in any role.
+    pub in_pool: bool,
+}
+
+/// Values by how often they occur, most first; a tie goes to the one that
+/// occurred most recently (`values` is newest first).
+fn by_count<'a>(values: impl Iterator<Item = &'a str>) -> Vec<(&'a str, usize)> {
+    let mut counts: Vec<(&str, usize)> = Vec::new();
+    for v in values {
+        match counts.iter_mut().find(|(k, _)| *k == v) {
+            Some((_, n)) => *n += 1,
+            None => counts.push((v, 1)),
+        }
+    }
+    // Stable: equal counts keep the order of first appearance.
+    counts.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+    counts
+}
+
+/// Main role and core pool of `games` (newest first); `pool` holds the
+/// champions the user has in their champion pool.
+pub fn ranked_profile(games: &[RankedGame], pool: &[String]) -> RankedProfile {
+    let games = &games[..games.len().min(PROFILE_GAMES)];
+    let placed = || {
+        games
+            .iter()
+            .map(|g| g.position.as_str())
+            .filter(|p| !p.is_empty())
+    };
+    let mut covered = 0;
+    let mut core = Vec::new();
+    for (champion, n) in by_count(games.iter().map(|g| g.champion.as_str())) {
+        if core.len() == CORE_POOL_MAX || covered * 100 >= games.len() * CORE_POOL_SHARE {
+            break;
+        }
+        covered += n;
+        let positions = games
+            .iter()
+            .filter(|g| g.champion == champion && !g.position.is_empty())
+            .map(|g| g.position.as_str());
+        core.push(CoreChampion {
+            champion: champion.to_string(),
+            games: n as u32,
+            position: by_count(positions).first().map(|(p, _)| p.to_string()),
+            in_pool: pool.iter().any(|c| c.eq_ignore_ascii_case(champion)),
+        });
+    }
+    RankedProfile {
+        games: games.len() as u32,
+        main_role: by_count(placed())
+            .first()
+            .map(|(p, n)| (p.to_string(), *n as u32)),
+        placed_games: placed().count() as u32,
+        core,
+    }
 }
 
 /// Single participant in a match (all 10 players)
@@ -45,6 +256,49 @@ pub struct MatchParticipant {
     pub gold_earned: i32,
     pub items: [i32; 6], // item0-item5 (NOT item6/trinket)
     pub win: bool,
+}
+
+/// The participants as a synced (not opened) game stores them: everyone but
+/// the player it was synced for loses name and PUUID; champion, role, team,
+/// participant number and stats stay (M311, data minimisation).
+pub fn withhold_others(
+    participants: &[MatchParticipant],
+    own_puuid: &str,
+) -> Vec<MatchParticipant> {
+    participants
+        .iter()
+        .map(|p| {
+            let mut p = p.clone();
+            if own_puuid.is_empty() || p.puuid != own_puuid {
+                p.puuid.clear();
+                p.summoner_name.clear();
+            }
+            p
+        })
+        .collect()
+}
+
+/// Whether a cached game was stored by a sync, without the other players'
+/// identities ([`withhold_others`]).
+pub fn identities_withheld(participants: &[MatchParticipant]) -> bool {
+    participants.iter().any(|p| p.puuid.is_empty())
+}
+
+/// `fresh` participants for a game cached as `before`: when that row
+/// withheld identities, only the ones it already had are kept.
+pub fn keep_withheld(
+    before: &[MatchParticipant],
+    fresh: Vec<MatchParticipant>,
+) -> Vec<MatchParticipant> {
+    if !identities_withheld(before) {
+        return fresh;
+    }
+    let own = before
+        .iter()
+        .find(|p| !p.puuid.is_empty())
+        .map(|p| p.puuid.as_str())
+        .unwrap_or_default();
+    withhold_others(&fresh, own)
 }
 
 /// Prefix of the seed tool's fictional demo games (M141). No Riot platform
@@ -628,5 +882,95 @@ mod recall_tests {
         let e: TimelineEvent = serde_json::from_str(json).unwrap();
         assert_eq!(e.position, None);
         assert_eq!(e.participant_id, None);
+    }
+}
+
+#[cfg(test)]
+mod solo_tests {
+    use super::*;
+
+    fn games(list: &[(&str, &str, usize)]) -> Vec<RankedGame> {
+        list.iter()
+            .flat_map(|(c, p, n)| {
+                std::iter::repeat_n(
+                    RankedGame {
+                        champion: c.to_string(),
+                        position: p.to_string(),
+                    },
+                    *n,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_core_pool_covers_eighty_percent() {
+        let g = games(&[
+            ("Ahri", "MIDDLE", 6),
+            ("Jinx", "BOTTOM", 2),
+            ("Lux", "UTILITY", 1),
+            ("Zed", "MIDDLE", 1),
+        ]);
+        let p = ranked_profile(&g, &["ahri".to_string()]);
+        assert_eq!(p.games, 10);
+        assert_eq!(p.main_role, Some(("MIDDLE".into(), 7)));
+        let names: Vec<_> = p
+            .core
+            .iter()
+            .map(|c| (c.champion.as_str(), c.in_pool))
+            .collect();
+        assert_eq!(names, [("Ahri", true), ("Jinx", false)]);
+        assert_eq!(p.core[1].position.as_deref(), Some("BOTTOM"));
+    }
+
+    #[test]
+    fn the_core_pool_never_names_more_than_five() {
+        let names = ["A", "B", "C", "D", "E", "F", "G", "H"];
+        let list: Vec<_> = names.iter().map(|n| (*n, "TOP", 1)).collect();
+        let p = ranked_profile(&games(&list), &[]);
+        let core: Vec<_> = p.core.iter().map(|c| c.champion.as_str()).collect();
+        assert_eq!(core, ["A", "B", "C", "D", "E"], "ties: most recent first");
+    }
+
+    #[test]
+    fn only_the_last_fifty_games_count() {
+        let p = ranked_profile(&games(&[("Ahri", "MIDDLE", 50), ("Zed", "TOP", 90)]), &[]);
+        assert_eq!((p.games, p.core.len()), (50, 1));
+        assert_eq!(p.main_role, Some(("MIDDLE".into(), 50)));
+    }
+
+    #[test]
+    fn games_without_a_position_name_no_role() {
+        let p = ranked_profile(&games(&[("Ahri", "", 3)]), &[]);
+        assert_eq!((p.main_role, p.placed_games), (None, 0));
+        assert_eq!(p.core[0].position, None);
+        assert_eq!(ranked_profile(&[], &[]), RankedProfile::default());
+    }
+
+    #[test]
+    fn the_notice_says_what_happens() {
+        let mut s = SoloSyncStatus {
+            state: SoloSyncState::Running,
+            new_games: 3,
+            ..SoloSyncStatus::default()
+        };
+        assert_eq!(s.text().as_deref(), Some("Syncing 3 new games from Riot"));
+        s.state = SoloSyncState::Done;
+        assert_eq!(s.text().as_deref(), Some("3 new games synced"));
+        s.state = SoloSyncState::Stopped;
+        s.done = 1;
+        s.message = Some("Riot is busy.".into());
+        assert_eq!(
+            s.text().as_deref(),
+            Some("1 of 3 games synced. Riot is busy.")
+        );
+        assert_eq!(SoloSyncStatus::default().text(), None);
+    }
+
+    #[test]
+    fn queues_have_names() {
+        assert_eq!(queue_label(QUEUE_SOLO), "Solo/Duo");
+        assert_eq!(queue_label(QUEUE_FLEX), "Flex");
+        assert_eq!(queue_label(1), "Other queue");
     }
 }

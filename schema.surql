@@ -22,6 +22,10 @@ DEFINE FIELD IF NOT EXISTS created_at ON user TYPE datetime DEFAULT time::now();
 DEFINE INDEX IF NOT EXISTS email_unique ON user FIELDS email UNIQUE;
 DEFINE FIELD IF NOT EXISTS riot_region ON user TYPE option<string>;
 DEFINE FIELD IF NOT EXISTS last_solo_sync ON user TYPE option<datetime>;
+-- M311: also sync Ranked Flex (off unless the player turns it on).
+DEFINE FIELD IF NOT EXISTS solo_sync_flex ON user TYPE option<bool>;
+-- M311: ids of the user's ranked games Riot did not deliver; tried again by every sync
+DEFINE FIELD IF NOT EXISTS solo_sync_missed ON user TYPE option<array<string>>;
 -- user.theme (Demacia/Pandemonium) was removed by migration 7 (drop_user_theme):
 -- there is one theme, and nothing reads the field.
 
@@ -100,6 +104,26 @@ DEFINE FIELD IF NOT EXISTS cs ON player_match TYPE int;
 DEFINE FIELD IF NOT EXISTS vision_score ON player_match TYPE int;
 DEFINE FIELD IF NOT EXISTS damage ON player_match TYPE int;
 DEFINE FIELD IF NOT EXISTS win ON player_match TYPE bool;
+-- M311: what a ranked game says about this player beyond the score line,
+-- computed once when the game is synced (server::solo_metrics). Champion and
+-- position of the lane opponent only, never who they were. derived_from:
+-- 'timeline' (complete), 'events' (from a timeline cached before M311, the
+-- next sync completes it), 'none' (Riot has no timeline), unset (not computed).
+DEFINE FIELD IF NOT EXISTS team_position ON player_match TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS side ON player_match TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS patch ON player_match TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS lane_opponent_champion ON player_match TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS deaths_pre10 ON player_match TYPE option<int>;
+DEFINE FIELD IF NOT EXISTS first_death_ms ON player_match TYPE option<int>;
+DEFINE FIELD IF NOT EXISTS cs_diff_10 ON player_match TYPE option<int>;
+DEFINE FIELD IF NOT EXISTS cs_diff_15 ON player_match TYPE option<int>;
+DEFINE FIELD IF NOT EXISTS gold_diff_10 ON player_match TYPE option<int>;
+DEFINE FIELD IF NOT EXISTS gold_diff_15 ON player_match TYPE option<int>;
+DEFINE FIELD IF NOT EXISTS xp_diff_10 ON player_match TYPE option<int>;
+DEFINE FIELD IF NOT EXISTS xp_diff_15 ON player_match TYPE option<int>;
+DEFINE FIELD IF NOT EXISTS deaths_while_ahead ON player_match TYPE option<int>;
+DEFINE FIELD IF NOT EXISTS deaths_enemy_half ON player_match TYPE option<int>;
+DEFINE FIELD IF NOT EXISTS derived_from ON player_match TYPE option<string>;
 
 -- Draft plans
 DEFINE TABLE IF NOT EXISTS draft SCHEMAFULL;
