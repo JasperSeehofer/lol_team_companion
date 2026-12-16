@@ -806,3 +806,74 @@ async fn payment_fees_become_a_cost_line_and_old_labels_need_approval_again() {
         .check()
         .is_err());
 }
+
+/// Migration 18 (M311) through the runner: a ranked game stored before it,
+/// with a cached timeline, gets the fields that need no frames; an ARAM game
+/// and a game without a cache stay as they are. It asks Riot nothing (there
+/// is no client here at all).
+#[tokio::test]
+async fn stored_ranked_games_get_their_solo_fields() {
+    use lol_team_companion::models::match_data::{SoloStats, DERIVED_EVENTS};
+    use lol_team_companion::server::{db as store, riot};
+
+    let db = baseline_only().await;
+    let user = "user:solo";
+    db.query(
+        "CREATE user:solo SET username = 'solo', email = 'solo@example.com', \
+             password_hash = 'x', riot_puuid = 'synthetic-puuid-03';",
+    )
+    .await
+    .unwrap()
+    .check()
+    .unwrap();
+    let game = |id: &str, queue_id: i32| riot::MatchData {
+        match_id: id.into(),
+        queue_id,
+        game_duration: 1450,
+        game_end_epoch_ms: Some(1_700_000_000_000),
+        champion: "Ahri".into(),
+        kills: 5,
+        deaths: 4,
+        assists: 6,
+        cs: 180,
+        vision_score: 20,
+        damage: 20_000,
+        win: true,
+    };
+    let games = vec![
+        game("EUW1_1", 420),
+        game("EUW1_2", 420),
+        game("EUW1_3", 450),
+    ];
+    store::store_matches(&db, user, games).await.unwrap();
+    let m = serde_json::from_str(include_str!("../fixtures/synthetic_ranked_match.json")).unwrap();
+    let t =
+        serde_json::from_str(include_str!("../fixtures/synthetic_ranked_timeline.json")).unwrap();
+    for id in ["EUW1_1", "EUW1_3"] {
+        let full = riot::full_match_from_riot(id, &m, Some(&t));
+        store::store_match_detail(
+            &db,
+            id,
+            &full.participants,
+            &full.raw_timeline_events,
+            full.game_duration,
+            &full.game_mode,
+        )
+        .await
+        .unwrap();
+    }
+
+    migrations::run(&db).await.unwrap();
+
+    let stats = |id: &'static str| {
+        let db = &db;
+        async move { store::get_solo_stats(db, user, id).await.unwrap().unwrap() }
+    };
+    let filled = stats("EUW1_1").await;
+    assert_eq!(filled.derived_from.as_deref(), Some(DERIVED_EVENTS));
+    assert_eq!(filled.team_position.as_deref(), Some("MIDDLE"));
+    assert_eq!(filled.lane_opponent_champion.as_deref(), Some("Syndra"));
+    assert_eq!((filled.deaths_pre10, filled.cs_diff_10), (Some(2), None));
+    assert_eq!(stats("EUW1_2").await, SoloStats::default());
+    assert_eq!(stats("EUW1_3").await, SoloStats::default());
+}
