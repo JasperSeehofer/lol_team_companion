@@ -1,0 +1,49 @@
+{
+  "v": "figures/1",
+  "level": "template",
+  "template": "mission-report",
+  "blocks": [
+    {
+      "kind": "takeaway",
+      "title": "Team Companion can now show you its old and new screen blind, at phone and desk, before a round lands",
+      "lede": "Tried on two versions from this week. The same app built twice gave no card, as it should."
+    },
+    {
+      "kind": "step.strip",
+      "title": "First test: two versions that differ",
+      "steps": [
+        { "n": 1, "text": "The round names its screens: My games and the sign-in page", "who": "agent", "state": "done" },
+        { "n": 2, "text": "Both versions are built", "who": "GitHub's machine", "state": "done" },
+        { "n": 3, "text": "Four pairs of pictures: two screens, phone and desk", "who": "GitHub's machine", "state": "done" },
+        { "n": 4, "text": "My games kept at both sizes; the sign-in page dropped at both", "who": "GitHub's machine", "gate": "Is there a visible change?", "state": "done" },
+        { "n": 5, "text": "The order is drawn at random and the key is sealed", "who": "GitHub's machine", "state": "done" },
+        { "n": 6, "text": "A test pick card is made, and not sent", "who": "agent", "state": "done" }
+      ]
+    },
+    {
+      "kind": "step.strip",
+      "title": "Second test: the same app built twice",
+      "steps": [
+        { "n": 1, "text": "Four pairs of pictures, taken the same way", "who": "GitHub's machine", "state": "done" },
+        { "n": 2, "text": "No pair kept", "who": "GitHub's machine", "gate": "Is there a visible change?", "state": "done" },
+        { "n": 3, "text": "Nothing to pick: no card, no key", "who": "GitHub's machine", "state": "done" }
+      ]
+    },
+    {
+      "kind": "fold",
+      "label": "The digits",
+      "rows": [
+        ["My games, phone", "18.679 % of the pixels differ: kept"],
+        ["My games, desk", "12.272 % of the pixels differ: kept"],
+        ["Sign-in page, phone and desk", "0.000 %: dropped, no visible change"],
+        ["The same app twice, all four pairs", "0.000 %: dropped, no visible change"],
+        ["The line for a visible change", "0.1 % of the pixels, as in the parallax tool"],
+        ["Check that nothing gives the order away", "passed after the pictures, after the pull and after the card was joined"],
+        ["First test", "run 49862451122, 13 minutes; its first try, run 49856969012, 24 minutes, took no picture of My games and wrote no round"],
+        ["Second test", "run 49865762341, 13 minutes"],
+        ["The tool's own checks", "30 of 30 pass"],
+        ["Disk on GitHub's machine", "75.4 GB free at the start, 0 bytes left behind"]
+      ]
+    }
+  ]
+}

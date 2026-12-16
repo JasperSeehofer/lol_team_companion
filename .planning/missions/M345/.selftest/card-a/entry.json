@@ -1,0 +1,114 @@
+{
+  "id": "m345-selftest-a",
+  "title": "My games: which one?",
+  "date": "2026-12-16",
+  "mission": "M345-team-companion-blind-pick",
+  "status": "open",
+  "summary": "A dry run of the pick card, never published. One screen of Team Companion, shown twice under two letters, at phone and desk. Pick the one you would rather use every day; the letters are revealed once you send. Answering lands nothing.",
+  "questions": [
+    {
+      "text": "Phone · My games: which would you rather use every day?",
+      "kind": "free",
+      "chips": [
+        {
+          "label": "A",
+          "consequence": "recorded as your pick; the letters are revealed once you send"
+        },
+        {
+          "label": "B",
+          "consequence": "recorded as your pick; the letters are revealed once you send"
+        },
+        {
+          "label": "No difference",
+          "consequence": "recorded as your pick; the letters are revealed once you send"
+        }
+      ]
+    },
+    {
+      "text": "Desk · My games: which would you rather use every day?",
+      "kind": "free",
+      "chips": [
+        {
+          "label": "A",
+          "consequence": "recorded as your pick; the letters are revealed once you send"
+        },
+        {
+          "label": "B",
+          "consequence": "recorded as your pick; the letters are revealed once you send"
+        },
+        {
+          "label": "No difference",
+          "consequence": "recorded as your pick; the letters are revealed once you send"
+        }
+      ]
+    },
+    {
+      "text": "How sure are you of these picks?",
+      "kind": "free",
+      "chips": [
+        {
+          "label": "Curious — worth trying",
+          "consequence": "counts as a light preference"
+        },
+        {
+          "label": "Convinced — clearly better",
+          "consequence": "counts as a firm preference"
+        }
+      ]
+    }
+  ],
+  "suggested": [
+    [
+      "A",
+      "B",
+      "No difference"
+    ],
+    [
+      "A",
+      "B",
+      "No difference"
+    ],
+    [
+      "Curious — worth trying",
+      "Convinced — clearly better"
+    ]
+  ],
+  "links": [
+    {
+      "label": "(react) Old or new — pick blind",
+      "href": "/app/previews/m345-selftest-a/pick.html"
+    }
+  ],
+  "kind": [
+    "ruling",
+    "ruling",
+    "ruling"
+  ],
+  "yes": [
+    "",
+    "",
+    ""
+  ],
+  "pick": {
+    "v": "pick/1",
+    "round": "selftest-a",
+    "subject": "M345-team-companion-blind-pick",
+    "base": "db59d8d474fc2ca423278797724125960f77f388",
+    "head": "906cc18ffac0d665132e883b8edd7c317fd73daf",
+    "pairs": [
+      {
+        "q": 0,
+        "surface": "My games",
+        "viewport": "phone",
+        "atelier": null
+      },
+      {
+        "q": 1,
+        "surface": "My games",
+        "viewport": "desk",
+        "atelier": null
+      }
+    ],
+    "sure_q": 2
+  }
+}

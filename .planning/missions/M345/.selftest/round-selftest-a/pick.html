@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Pick blind</title>
+<style>
+  :root { --ground: #1C2117; --text: #E6E9DC; --text-2: #A3AC98; --line: #363E2C; --line-control: #7E8873; --link: #5CB3BC; --focus: #E6E9DC; color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--ground); color: var(--text); font: 16px/1.45 "Fira Sans", system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 120rem; margin: 0 auto; padding: .75rem .75rem 2rem; }
+  h1 { font-size: 1rem; font-weight: 600; margin: 0; }
+  .lede { color: var(--text-2); font-size: .875rem; margin: .125rem 0 .5rem; max-width: 60ch; }
+  .pair { border-top: 1px solid var(--line); padding-top: .5rem; margin-top: .5rem; }
+  h2 { font-size: .9375rem; font-weight: 600; margin: 0 0 .375rem; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; align-items: start; }
+  @media (min-width: 48rem) { .row { gap: 1.25rem; } }
+  figure { margin: 0; min-width: 0; }
+  figcaption { font-size: 1.125rem; font-weight: 700; text-align: center; padding-bottom: .25rem; }
+  figure a { display: block; width: fit-content; max-width: 100%; margin-inline: auto; border: 1px solid var(--line-control); border-radius: 4px; overflow: hidden; }
+  figure a:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+  img { display: block; max-width: 100%; max-height: calc(100vh - 6.5rem); width: auto; height: auto; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Pick blind</h1>
+  <p class="lede">Tap a screen to open it full size. Letters are revealed
+  once you send; the order of the two is random for each pair.</p>
+  <section class="pair" aria-labelledby="h1">
+    <h2 id="h1">Phone · My games</h2>
+    <div class="row">
+      <figure><figcaption>A</figcaption><a href="p1-a.png" target="_blank" rel="noopener"><img src="p1-a.png" alt="A" width="780" height="1688"></a></figure>
+      <figure><figcaption>B</figcaption><a href="p1-b.png" target="_blank" rel="noopener"><img src="p1-b.png" alt="B" width="780" height="1688"></a></figure>
+    </div>
+  </section>
+  <section class="pair" aria-labelledby="h2">
+    <h2 id="h2">Desk · My games</h2>
+    <div class="row">
+      <figure><figcaption>A</figcaption><a href="p2-a.png" target="_blank" rel="noopener"><img src="p2-a.png" alt="A" width="1920" height="1080"></a></figure>
+      <figure><figcaption>B</figcaption><a href="p2-b.png" target="_blank" rel="noopener"><img src="p2-b.png" alt="B" width="1920" height="1080"></a></figure>
+    </div>
+  </section>
+</main>
+</body>
+</html>

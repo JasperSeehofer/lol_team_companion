@@ -1,0 +1,42 @@
+{
+  "v": "pick-map/1",
+  "round": "selftest-a",
+  "mission": "M345",
+  "subject": "M345-team-companion-blind-pick",
+  "base": "db59d8d474fc2ca423278797724125960f77f388",
+  "head": "906cc18ffac0d665132e883b8edd7c317fd73daf",
+  "pairs": [
+    {
+      "k": 1,
+      "surface": "My games",
+      "viewport": "phone",
+      "atelier": null,
+      "a": "new",
+      "b": "old",
+      "sha_a": "69e09c418722366e892702ae8cd38749b03674aee7c075233c8254c290b8751e",
+      "sha_b": "597958abd7814c3061a699dd31f9473ea68a4f3b91b2801060c57fe80b031e59"
+    },
+    {
+      "k": 2,
+      "surface": "My games",
+      "viewport": "desk",
+      "atelier": null,
+      "a": "old",
+      "b": "new",
+      "sha_a": "2347c08db55f94cf88f51aadf566282e68766dd419a355565965f830d5a2ebed",
+      "sha_b": "fe537ece2d7950ea3fb8a2c36b1a30b68fe18be618f40ead27db9885275d64ee"
+    }
+  ],
+  "dropped": [
+    {
+      "surface": "Sign-in page",
+      "viewport": "phone",
+      "why": "no visible change"
+    },
+    {
+      "surface": "Sign-in page",
+      "viewport": "desk",
+      "why": "no visible change"
+    }
+  ]
+}

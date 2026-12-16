@@ -1,0 +1,14 @@
+{
+  "v": "pick-request/1",
+  "mission": "M345",
+  "round": "selftest-a",
+  "subject": "M345-team-companion-blind-pick",
+  "base": "db59d8d4",
+  "head": "906cc18f",
+  "out": ".planning/missions/M345/.selftest/round-selftest-a",
+  "surfaces": [
+    { "name": "My games", "route": "/me", "ready": "[data-my-recent] tbody tr", "signin": "seed" },
+    { "name": "Sign-in page", "route": "/auth/login", "ready": "main button[type=submit]", "signin": "none" }
+  ],
+  "note": "second try: the first run wrote no round, the sign-in interrupted the capture"
+}

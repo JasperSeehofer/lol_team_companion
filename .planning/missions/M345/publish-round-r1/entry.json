@@ -1,0 +1,26 @@
+{
+  "id": "m345-r1",
+  "title": "Blind picks come to Team Companion",
+  "date": "2026-12-16",
+  "mission": "M345-team-companion-blind-pick",
+  "status": "open",
+  "summary": "On 16 December you said \"Yes, Team Companion too\". Once this lands, a Team Companion round that changes a screen shows you old against new, blind, at phone and desk, with the same pick card you know from the app. Nothing on screen changes now.",
+  "figures": "figures.json",
+  "questions": [
+    {
+      "text": "Land the blind pick for Team Companion? Then every Team Companion round that changes a screen asks you to pick old against new, blind, before it lands. Nothing on screen changes now.",
+      "kind": "merge",
+      "chips": [
+        { "label": "Not yet", "consequence": "Nothing lands; the branch is kept." },
+        { "label": "Land", "consequence": "The pick tool goes onto Team Companion's main; no screen changes." }
+      ]
+    }
+  ],
+  "suggested": [["Not yet", "Land"]],
+  "kind": ["merge"],
+  "yes": ["Land"],
+  "links": [
+    { "label": "A test pick on two versions from this week; nothing is recorded (react)", "href": "/app/previews/m345-r1/test-pick.html" },
+    { "label": "The round's report (context)", "href": "/app/previews/m345-r1/REPORT-R1.md" }
+  ]
+}

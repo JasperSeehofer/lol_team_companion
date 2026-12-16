@@ -1,0 +1,14 @@
+{
+  "v": "pick-request/1",
+  "mission": "M345",
+  "round": "selftest-b",
+  "subject": "M345-team-companion-blind-pick",
+  "base": "380186d3",
+  "head": "afdb06ba",
+  "out": ".planning/missions/M345/.selftest/round-selftest-b",
+  "surfaces": [
+    { "name": "My games", "route": "/me", "ready": "[data-my-recent] tbody tr", "signin": "seed" },
+    { "name": "Sign-in page", "route": "/auth/login", "ready": "main button[type=submit]", "signin": "none" }
+  ],
+  "note": "the same app tree twice: expected to end with nothing to pick"
+}
