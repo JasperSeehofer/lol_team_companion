@@ -44,7 +44,7 @@ pub async fn visit_sync() -> Result<SoloSyncStatus, ServerFnError> {
 /// How far the signed-in player's running sync is (memory only, no Riot
 /// request).
 #[server]
-pub async fn solo_sync_status() -> Result<SoloSyncStatus, ServerFnError> {
+pub async fn get_solo_sync_status() -> Result<SoloSyncStatus, ServerFnError> {
     use crate::server::{authz, solo_sync};
     let user = authz::require_user().await?;
     Ok(solo_sync::status(&user.id))
@@ -72,7 +72,7 @@ fn poll_later(signal: SyncSignal, on_done: Callback<()>) {
         let cb = Closure::once(move || {
             leptos::task::spawn_local(async move {
                 // A request that failed (offline, a deploy) is asked again.
-                let Ok(status) = solo_sync_status().await else {
+                let Ok(status) = get_solo_sync_status().await else {
                     if signal.try_get_untracked().is_some() {
                         poll_later(signal, on_done);
                     }

@@ -110,7 +110,7 @@ pub async fn set_my_flex_sync(on: bool) -> Result<(), ServerFnError> {
 /// Sync the user's games and ranked standing from Riot now (the button).
 /// Checked against the shared budget, rate limited per IP, then a one-minute
 /// cooldown it shares with the sync on visit. The games are fetched after
-/// the answer; `solo_sync_status` says how far it is.
+/// the answer; `get_solo_sync_status` says how far it is.
 #[server]
 pub async fn sync_my_games() -> Result<SoloSyncStatus, ServerFnError> {
     use crate::server::{authz, rate_limit::Bucket, riot, solo_sync};
