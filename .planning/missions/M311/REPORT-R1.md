@@ -173,12 +173,16 @@ The publish step refused the card because its link labels had no "(react)" or "(
 
 ```
 $ publish-preview.sh <copy>/round --live-repo <copy>/live --no-check
-Merge failed: ENOENT: no such file or directory, open '<copy>/live/app/public/previews/index.json'
-(exit 1)
+> parallax@0.1.0 lint:previews
+> node app/test/previews-lint.mjs <copy>/live/app/public/previews/index.json
+SKIPPED (--no-check): reachability not verified
+(exit 0)
 $ previews-lint.mjs <copy>/live/app/public/previews/index.json
-Could not read or parse previews/index.json
-(exit 1)
+(no output)
+(exit 0)
 $ 71-card-size.sh check entry.json
 m311-r1	228
 (exit 0)
 ```
+
+Commit `380186d3` carried an earlier version of this note with two failed checks (exit 1). The stand-in had no `index.json` then; the card was not the cause.
