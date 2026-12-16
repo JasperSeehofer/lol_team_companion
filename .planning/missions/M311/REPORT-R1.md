@@ -15,9 +15,11 @@ The fresh check said FIX with two faults. Both were real and are fixed. I pushed
 | **N1** same cut elsewhere | Player card and Draft Graph. | Fixed the same way and tested. The Draft Graph's own cut at 2,000 rows is not exercised by a test. |
 | **N3** names after deletion | The privacy page did not say it. | It now says that cached scoreboards can show your Riot name and account id until the 12 months are over, also after you delete your account. No behaviour or retention changed. |
 | **N4** "at most every ten minutes" | Untrue after a sync that stopped early. | The text now says "every ten minutes at most, or sooner when the last sync did not finish" on the privacy page, My games, the profile and the changelog. |
-| **N2**, **N5** | Late timelines; rubric ids not checked. | Not changed. Both are on the card as known limits. |
+| **N2**, **N5** | Late timelines; rubric ids not checked. | Not changed. Both are known limits, described under "What 'nothing ran against Riot' leaves unproven" and "Checks". |
 
 **New stored field.** `solo_sync_missed` holds ids of the player's own ranked games until they arrive. I read it as the same kind of data as the synced games, not a new category. It is in the data download, is cleared when another Riot account is linked, goes with the account, and the privacy page names it.
+
+**What F2 does not cover.** Members' own ranked games no longer push the newest team games off the team pages. Two members who often queue together can still fill the shared rows (100 games of two are 200 rows), and then older team games drop off. Found by the second fresh read, not reproduced.
 
 **Still true on the team page:** its short list of five recent games shows the newest games of any kind, so the members' own ranked games can fill it. Changing what that list means is a team-page decision, so I left it.
 
@@ -104,7 +106,7 @@ These counts are asserted in `tests/integration/solo_sync.rs`.
 - **Enemy half.** Split at the line x + y = 14,805 through the map centre (7,375 / 7,430).
 - **CS** is lane minions plus jungle monsters.
 - **Fixture.** `tests/fixtures/synthetic_ranked_{match,timeline}.json` is **synthetic**, with invented ids and names and a frame for every minute. No real one was supplied, and none could be fetched here. The script that makes it is committed.
-- **Other players.** Synced rows carry no name, Riot ID or PUUID of the nine others; a test searches the stored rows for them. Export covers the new fields; deletion removes the rows that hold them.
+- **Other players.** Synced rows carry no name, Riot ID or PUUID of the nine others; a test searches the stored rows for them. The new numbers are stored and exported, but no page shows them yet; the review pages come next. Export covers the new fields; deletion removes the rows that hold them.
 
 ### Item 4: derived profile
 
