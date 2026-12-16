@@ -25,6 +25,7 @@ Introduce: /me | Games that sync on their own | Open My games: your new ranked g
 
 #### Fixed
 - Goals count your newest 20 ranked games; before, older ones could slip in.
+- My games lists your newest games first; before, newer ones could be missing from the list.
 
 ### Milestone M160: Honesty and the first ten minutes (2026-11-17)
 
