@@ -132,6 +132,12 @@ jobs:
       # The server runs in production mode: gallery.spec.ts asserts that
       # /design is a 404 for visitors and non-admins.
       E2E_EXPECT_PRODUCTION: "1"
+      # M311: Riot requests go to e2e/riot-stub.mjs on this machine, never to
+      # Riot; the budget is wide enough for several syncs at once.
+      RIOT_API_BASE_URL: http://127.0.0.1:3999
+      RIOT_STUB_URL: http://127.0.0.1:3999
+      RIOT_GLOBAL_BUDGET_PER_SEC: "500"
+      RIOT_GLOBAL_BUDGET_PER_MIN: "10000"
     steps:
       - uses: actions/checkout@v4
 
@@ -174,6 +180,11 @@ jobs:
           cargo build --features ssr --bin seed
           ./target/debug/seed
 
+      - name: Start the Riot stub
+        run: |
+          nohup node e2e/riot-stub.mjs 3999 > "$RUNNER_TEMP/riot-stub.log" 2>&1 &
+          curl -sSf --retry 20 --retry-delay 1 --retry-connrefused "$RIOT_STUB_URL/__stub/health"
+
       - name: Start server
         run: |
           nohup ./target/debug/lol_team_companion > "$RUNNER_TEMP/server.log" 2>&1 &
@@ -181,7 +192,7 @@ jobs:
 
       - name: Playwright smoke, hydration gate, auth, admin, legal, account, guidance and team invites
         working-directory: e2e
-        run: npx playwright test smoke.spec.ts hydration-no-panic.spec.ts auth.spec.ts admin-invites.spec.ts cross-tenant.spec.ts gallery.spec.ts community-public.spec.ts community-gates.spec.ts bug-triage.spec.ts legal.spec.ts account.spec.ts guidance.spec.ts team-invites.spec.ts password.spec.ts frames-m141.spec.ts match-detail.spec.ts sortable-tables.spec.ts post-game-fill.spec.ts champion-pool-moves.spec.ts enter-submits.spec.ts bug-report.spec.ts feedback-attachment.spec.ts match-day-phone.spec.ts frames-m148.spec.ts login-next.spec.ts save-failure.spec.ts ui-icons.spec.ts og-meta.spec.ts hero-matchup.spec.ts frames-m152.spec.ts frames-m149.spec.ts match-thread.spec.ts review-together.spec.ts coach-rights.spec.ts solo-mode.spec.ts opponent-notes.spec.ts frames-m160.spec.ts --retries=1 --reporter=list,json,github
+        run: npx playwright test smoke.spec.ts hydration-no-panic.spec.ts auth.spec.ts admin-invites.spec.ts cross-tenant.spec.ts gallery.spec.ts community-public.spec.ts community-gates.spec.ts bug-triage.spec.ts legal.spec.ts account.spec.ts guidance.spec.ts team-invites.spec.ts password.spec.ts frames-m141.spec.ts match-detail.spec.ts sortable-tables.spec.ts post-game-fill.spec.ts champion-pool-moves.spec.ts enter-submits.spec.ts bug-report.spec.ts feedback-attachment.spec.ts match-day-phone.spec.ts frames-m148.spec.ts login-next.spec.ts save-failure.spec.ts ui-icons.spec.ts og-meta.spec.ts hero-matchup.spec.ts frames-m152.spec.ts frames-m149.spec.ts match-thread.spec.ts review-together.spec.ts coach-rights.spec.ts solo-mode.spec.ts opponent-notes.spec.ts frames-m160.spec.ts solo-sync.spec.ts frames-m311.spec.ts --retries=1 --reporter=list,json,github
         env:
           M141_SHOTS_DIR: ${{ runner.temp }}/m141-frames
           # Any mission's frame specs: PNGs at the top level or in after/ are

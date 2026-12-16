@@ -115,6 +115,7 @@ Cloud sessions run `.claude/hooks/session-start.sh`, which installs cargo-leptos
 |----------|---------|---------|
 | `RIOT_API_KEY` | The shared Riot API client (`src/server/riot.rs`) | none; Riot features report that they are off |
 | `RIOT_GLOBAL_BUDGET_PER_SEC` / `RIOT_GLOBAL_BUDGET_PER_MIN` | Process-wide Riot request budget on top of the per-IP limit (development key: 20/s and 100 per 2 min). Raise both for a production key (`deploy/env.production.example` has the arithmetic) | `20` / `50` |
+| `RIOT_API_BASE_URL` | Sends the Riot requests to a stub on this machine instead of Riot (`http://127.0.0.1:<port>` or `http://localhost:<port>` only, anything else stops the server; warned about outside dev). Used by e2e with `e2e/riot-stub.mjs` (M311); never set in production | unset (Riot) |
 | `SURREAL_DATA_DIR` | DB location (must be a directory if it exists) | `./data` (image: `/data/db`) |
 | `BUG_REPORT_INBOX_PATH` | Bug-report export on server start and after every change, with `feedback.jsonl` written beside it | `./docs/inbox/bug-reports.md` (git-ignored; image: `/data/inbox/bug-reports.md`) |
 | `ATTACHMENTS_DIR` | Feedback screenshots (M141): `<report id>.webp`, re-encoded on upload, read only by admins (`/admin/attachment/{id}`), deleted with the reporter's account or by an admin; must not be inside `SURREAL_DATA_DIR`; `scripts/backup.sh` archives it | `./attachments` (git-ignored; image: `/data/attachments`) |
@@ -178,6 +179,8 @@ src/
 │   ├── images.rs        # /img/champion/{key}[/icon], /img/item/{id}: cached images (no browser CDN calls)
 │   ├── riot.rs          # Shared RiotClient (riven): region routing, global request budget
 │   ├── data_dragon.rs   # Live patch version + champion cache (DB copy, 6 h refresh, patch changes)
+│   ├── solo_sync.rs     # M311: sync on visit of a player's ranked games (paging, task, status); no scheduler
+│   ├── solo_metrics.rs  # M311: the derived block of one ranked game, pure functions
 │   ├── sand_table.rs    # Riot Match-V5 timeline importer (replay frames and events)
 │   ├── guidance.rs      # M9: user_guidance rows, the switch, checklist/hint/nudge facts, Match Day guide
 │   ├── promote.rs       # M9: the promote command (also `lol_team_companion promote <email>`)
@@ -232,7 +235,7 @@ scripts/                 # lint_design.sh, wait_for_server.sh, smoke_signin.sh, 
 | `/auth/reset` | ResetPasswordPage: email, one-time reset code from an admin, new password (rate limited per IP); success lands on `/auth/login?reset=1` | No |
 | `/closed-beta` | ClosedBetaPage | No |
 | `/legal/impressum`, `/legal/datenschutz`, `/legal/terms` | ImpressumPage, DatenschutzPage, TermsPage (operator's facts filled in, no placeholder left; the privacy page's legal bases and the terms' liability and law clauses are drafts pending the operator's adviser, flagged by the privacy page's callout) | No |
-| `/me` | MyGamesPage: synced games, ranked standing, LP history, champion trends, goals (the personal layer) | Yes |
+| `/me` | MyGamesPage: synced games, ranked standing, main role and core pool, LP history, champion trends, goals (the personal layer); opening it syncs new ranked games (M311, also on `/personal-learnings` and the start page without a team) | Yes |
 | `/profile` | ProfilePage: account, password change, region, Riot link, sign out, survey switch, "Your data" (player-card switch, Download my data, Delete my account) | Yes |
 | `/team/dashboard` | TeamDashboard: the one team page — roster by place (starting five, substitutes, coaches, not placed), how players join, invite links, join requests, team notes with Undo, recent games, pool gaps; without a team, the create-or-join state | Yes |
 | `/team/player/:id` | PlayerCardPage: a teammate's card, shareable | Yes |

@@ -8,6 +8,24 @@ A line `Introduce: /route | Feature | How to try it.` inside an entry introduces
 
 ## [Unreleased]
 
+### Milestone M311: Your ranked games sync on their own (2026-12-16)
+
+Introduce: /me | Games that sync on their own | Open My games: your new ranked games arrive while you read, with your main role and core champions beside them.
+
+#### Added
+- Once your Riot account is linked, opening My games, Learnings or your start page brings in every ranked game since the last sync (at most every ten minutes; your last 100 games the first time). A line on the page says how many, and the page refreshes itself.
+- Each synced ranked game keeps your position, side, patch, the champion you faced in lane, and numbers from its timeline: early deaths, CS, gold and experience against that opponent at 10 and 15 minutes, deaths while ahead and in the enemy half. They are in your data download; the pages that use them come next.
+- My games shows your main role and core champions, worked out from your last 50 ranked games, and offers to add a core champion to your champion pool.
+- A switch to sync Ranked Flex games too (off until you turn it on).
+
+#### Changed
+- My games lists ranked games with their queue; a switch shows the other queues.
+- Opening a game that was synced no longer needs Riot. The other nine players are shown by champion there, because the sync does not store who they were.
+- The privacy page describes the synced ranked games and the new numbers.
+
+#### Fixed
+- Goals count your newest 20 ranked games; before, older ones could slip in.
+
 ### Milestone M160: Honesty and the first ten minutes (2026-11-17)
 
 #### Added
