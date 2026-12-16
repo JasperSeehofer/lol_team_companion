@@ -41,27 +41,27 @@
   ],
   "links": [
     {
-      "label": "My games after a sync, desktop",
+      "label": "My games after a sync, desktop (react)",
       "href": "/app/previews/m311-r1/after-me-synced-1280.png",
       "role": "react"
     },
     {
-      "label": "My games after a sync, phone, first screen",
+      "label": "My games after a sync, phone, first screen (react)",
       "href": "/app/previews/m311-r1/after-me-synced-390-flow.png",
       "role": "react"
     },
     {
-      "label": "Start page while games arrive, phone",
+      "label": "Start page while games arrive, phone (react)",
       "href": "/app/previews/m311-r1/after-home-syncing-390-flow.png",
       "role": "react"
     },
     {
-      "label": "My games before, desktop",
+      "label": "My games before, desktop (context)",
       "href": "/app/previews/m311-r1/before-me-games-1280.png",
       "role": "context"
     },
     {
-      "label": "Report",
+      "label": "Report (context)",
       "href": "/app/previews/m311-r1/REPORT-R1.md",
       "role": "context"
     }

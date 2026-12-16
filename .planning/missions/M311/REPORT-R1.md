@@ -166,3 +166,19 @@ $ 71-card-size.sh check .planning/missions/M311/publish-round-r1/entry.json
 m311-r1	228
 (exit 0)
 ```
+
+## Card label fix
+
+The publish step refused the card because its link labels had no "(react)" or "(context)" tag. Each of the five labels now ends with the tag of its role; nothing else on the card changed. Checked on a disposable copy of the round folder and an empty stand-in for the app, with the reachability check off:
+
+```
+$ publish-preview.sh <copy>/round --live-repo <copy>/live --no-check
+Merge failed: ENOENT: no such file or directory, open '<copy>/live/app/public/previews/index.json'
+(exit 1)
+$ previews-lint.mjs <copy>/live/app/public/previews/index.json
+Could not read or parse previews/index.json
+(exit 1)
+$ 71-card-size.sh check entry.json
+m311-r1	228
+(exit 0)
+```
