@@ -57,7 +57,7 @@ pub const STORED: &[(&str, &[&str])] = &[
         "From Riot, when you or your team sync",
         &[
             "Your recent games: champion, kills, deaths, assists, CS, vision score, damage and the result.",
-            "Your ranked games, synced when you open My games, Learnings or your start page (at most every ten minutes) or press Sync my games: also your position and side, the game patch, the champion you played against in your lane, and numbers worked out from the game's timeline: your deaths before 10 minutes and the time of the first, your CS, gold and experience compared with that opponent at 10 and 15 minutes, and how often you died while ahead or in the enemy half. Whether Flex games are synced too is your setting.",
+            "Your ranked games, synced when you open My games, Learnings or your start page (every ten minutes at most, or sooner when the last sync did not finish) or press Sync my games: also your position and side, the game patch, the champion you played against in your lane, and numbers worked out from the game's timeline: your deaths before 10 minutes and the time of the first, your CS, gold and experience compared with that opponent at 10 and 15 minutes, and how often you died while ahead or in the enemy half. Whether Flex games are synced too is your setting. The ids of games Riot did not deliver are noted until they arrive.",
             "The scoreboard and timeline of each ranked game synced this way, so that opening it later asks Riot nothing. The names and Riot account ids of the nine other players are left out; their champions, positions and scores stay.",
             "For a game someone opens: the public match data of all ten players, with their names and Riot account ids, and its timeline.",
             "Snapshots of your ranked standing (tier, division, LP, wins, losses).",
@@ -90,7 +90,7 @@ pub const RANKED_SNAPSHOT_RETENTION: &str = "Ranked snapshots (your standing rea
 /// How long the shared Riot match caches are kept: the default of
 /// `MATCH_CACHE_RETENTION_DAYS` (365). Change the page and the variable
 /// together; a test checks the default.
-pub const MATCH_CACHE_RETENTION: &str = "Games opened on Team Companion (the public match data of all ten players and the timeline) and ranked games synced for a player (the same without the other players' names and account ids) are cached for everyone and deleted 12 months after they were fetched; a nightly task removes them. The basic record of a game (its id, queue and length) stays as long as someone's synced games use it, and is deleted 12 months after the game once nobody's do.";
+pub const MATCH_CACHE_RETENTION: &str = "Games opened on Team Companion (the public match data of all ten players and the timeline) and ranked games synced for a player (the same without the other players' names and account ids) are cached for everyone and deleted 12 months after they were fetched; a nightly task removes them. The basic record of a game (its id, queue and length) stays as long as someone's synced games use it, and is deleted 12 months after the game once nobody's do. Deleting your account does not change this cache: the scoreboards of games you played can show your Riot name and account id until the 12 months are over.";
 
 /// Why each kind of data is processed, and on what legal basis: (purpose,
 /// basis). Drafted defaults (orchestrator's decision in the M10 review),
@@ -122,7 +122,7 @@ pub const LEGAL_BASES: &[(&str, &str)] = &[
 pub const THIRD_PARTIES: &[(&str, &str)] = &[
     (
         "Riot Games",
-        "The source of game data. Team Companion's server asks the Riot API for match history, match details and timelines, ranked standing and champion mastery when you or your team sync, when you open one of your own pages and your last sync is more than ten minutes old, when you link a Riot ID or when your team scouts an opponent. The request carries the Riot ID or account id being looked up and Team Companion's API key; your browser never contacts Riot.",
+        "The source of game data. Team Companion's server asks the Riot API for match history, match details and timelines, ranked standing and champion mastery when you or your team sync, when you open one of your own pages and your last sync is more than ten minutes old or did not finish, when you link a Riot ID or when your team scouts an opponent. The request carries the Riot ID or account id being looked up and Team Companion's API key; your browser never contacts Riot.",
     ),
     (
         "Riot Games Data Dragon",
@@ -212,7 +212,7 @@ pub fn DatenschutzPage() -> impl IntoView {
             <section class="mt-10" aria-labelledby="retention-h">
                 <SectionHeader title="How long data is kept" id="retention-h" />
                 <ul class=ul>
-                    <li>"Your account, your own pages and synced games: until you delete your account."</li>
+                    <li>"Your account, your own pages and your list of synced games: until you delete your account. The shared copies of those games stay for the time given below."</li>
                     <li>{RANKED_SNAPSHOT_RETENTION}</li>
                     <li>"Your team's records: until the team deletes them, or the team is deleted. When you delete your account, what you wrote for the team stays with the team, shown as written by a former member."</li>
                     <li>"Deleted team notes: one day, so they can be restored. Sessions: 30 days after the last visit."</li>

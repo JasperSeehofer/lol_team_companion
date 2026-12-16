@@ -1,7 +1,7 @@
 //! The solo sync (M311): every ranked game of a linked player, once.
 //!
 //! It is always started by the player: by opening one of their own pages
-//! (`visit`, at most every ten minutes) or with the "Sync my games" button.
+//! (`visit`, ten minutes after the last finished sync) or with the "Sync my games" button.
 //! There is no scheduler and no background poller. The request that starts a
 //! sync asks Riot for the match ids, answers with how many games are new and
 //! leaves the fetching to a task, so no page waits for Riot; the page polls
@@ -10,9 +10,14 @@
 //! Which games: per ranked queue, the ids newest first, page by page, until
 //! a page holds a game that is already complete (see [`db::SoloRow`]). Only
 //! the games newer than that are fetched, oldest first, two requests each
-//! (match and timeline). A game a failed request left out is still newer
-//! than the last complete one of its page and is picked up next time. The
-//! first sync of a queue takes the newest [`FIRST_SYNC_GAMES`].
+//! (match and timeline). The first sync of a queue takes the newest
+//! [`FIRST_SYNC_GAMES`].
+//!
+//! Games are stored oldest first, so a sync that stops leaves only newer
+//! games out and the next one finds them by paging. A game that *failed*
+//! while the sync went on would be hidden below the games stored after it:
+//! its id is written to `user.solo_sync_missed` before the next game starts,
+//! and every later sync tries the ids there again, after the new games.
 //!
 //! The button also reads the last [`OTHER_GAMES`] games of any queue, as it
 //! always did: games outside the synced queues get their score line only (one
@@ -49,7 +54,7 @@ pub const FIRST_SYNC_GAMES: usize = 100;
 const MAX_ID_PAGES: u32 = 10;
 
 /// Stored games without a complete block that one sync completes on top of
-/// the new ones.
+/// the new ones; also how many failed games it tries again.
 const REFILL_GAMES: usize = 20;
 
 /// How many of the latest games in any queue the button looks at.
@@ -189,6 +194,8 @@ struct Job {
     new: bool,
     /// Outside the synced queues: only the score line, no timeline.
     score_only: bool,
+    /// Failed in an earlier sync (its id is in `user.solo_sync_missed`).
+    retry: bool,
 }
 
 /// The ids of one page (newest first) that are newer than its last complete
@@ -205,8 +212,10 @@ fn wanted(page: &[String], complete: &HashSet<&str>) -> (Vec<String>, bool) {
     (ids, known.is_some() || last_page)
 }
 
-/// The games this sync fetches, oldest first per queue, then stored games
-/// that miss their block, newest first.
+/// The games this sync fetches: the new ones, oldest first per queue; then
+/// the ones an earlier sync failed to get, the longest untried first (after
+/// the new ones, so a game Riot never delivers blocks nothing); then stored
+/// games that miss their block, newest first.
 async fn plan(
     db: &Surreal<Db>,
     client: &RiotClient,
@@ -219,6 +228,7 @@ async fn plan(
     if db::solo_sync_flex(db, &player.user_id).await? {
         queues.push(QUEUE_FLEX);
     }
+    let missed = db::solo_sync_missed(db, &player.user_id).await?;
     let stored: HashSet<&str> = rows.iter().map(|r| r.match_id.as_str()).collect();
     let mut jobs: Vec<Job> = Vec::new();
     for queue in &queues {
@@ -252,12 +262,20 @@ async fn plan(
             start += MATCH_ID_PAGE;
         }
         ids.truncate(cap);
+        ids.retain(|id| !missed.contains(id));
         jobs.extend(ids.into_iter().rev().map(|match_id| Job {
             new: !stored.contains(match_id.as_str()),
             match_id,
             score_only: false,
+            retry: false,
         }));
     }
+    jobs.extend(missed.iter().take(REFILL_GAMES).map(|id| Job {
+        new: !stored.contains(id.as_str()),
+        match_id: id.clone(),
+        score_only: false,
+        retry: true,
+    }));
     let planned: HashSet<String> = jobs.iter().map(|j| j.match_id.clone()).collect();
     jobs.extend(
         rows.iter()
@@ -269,6 +287,7 @@ async fn plan(
                 match_id: r.match_id.clone(),
                 new: false,
                 score_only: false,
+                retry: false,
             }),
     );
     if button {
@@ -280,11 +299,12 @@ async fn plan(
             latest
                 .into_iter()
                 .rev()
-                .filter(|id| !planned.contains(id) && !known.contains(id))
+                .filter(|id| !planned.contains(id) && !missed.contains(id) && !known.contains(id))
                 .map(|match_id| Job {
                     match_id,
                     new: true,
                     score_only: true,
+                    retry: false,
                 }),
         );
     }
@@ -404,6 +424,27 @@ fn busy_message(secs: u64) -> String {
 const FAILED_MESSAGE: &str =
     "Riot did not answer for some games. They are tried again when you next open this page.";
 
+const OTHERS_FAILED_MESSAGE: &str =
+    "Riot did not answer for some games outside your ranked queues. Press Sync my games to try them again.";
+
+/// Remember a ranked game that could not be stored, before any newer one is
+/// stored. `false` when that failed too: the sync must stop there, so that
+/// the next one still finds the game by paging.
+async fn note_missed(db: &WeakDb, player: &Player, job: &Job) -> bool {
+    if job.score_only {
+        // The button looks at the latest games by id every time.
+        return true;
+    }
+    let Some(db) = db.get() else { return false };
+    match db::add_solo_sync_missed(&db, &player.user_id, &job.match_id).await {
+        Ok(()) => true,
+        Err(e) => {
+            tracing::warn!(match_id = %job.match_id, error = %e, "failed game not noted");
+            false
+        }
+    }
+}
+
 /// Work through the plan. Ends the slot in every case.
 async fn run(
     db: WeakDb,
@@ -415,6 +456,7 @@ async fn run(
 ) -> SoloSyncStatus {
     let mut in_a_row = 0;
     let mut missed = 0;
+    let mut others_missed = 0;
     for job in &jobs {
         if let Err(e) = client.ensure_headroom(SYNC_RESERVE + 2) {
             let secs = match e {
@@ -425,16 +467,34 @@ async fn run(
             return slot.finish(SoloSyncState::Stopped, Some(busy_message(secs)));
         }
         let game = sync_game(&db, &client, &player, job);
+        let mut failed = false;
         match tokio::time::timeout(GAME_TIMEOUT, game).await {
             Ok(Ok(())) => {
                 in_a_row = 0;
+                if job.retry {
+                    let Some(db) = db.get() else { break };
+                    let id = &job.match_id;
+                    if let Err(e) = db::clear_solo_sync_missed(&db, &player.user_id, id).await {
+                        // It is fetched once more, nothing is lost.
+                        tracing::warn!(match_id = %id, error = %e, "fetched game still noted");
+                    }
+                }
                 slot.update(|s| s.done += 1);
             }
             Ok(Err(SyncError::Riot(RiotError::Busy(secs)))) => {
                 return slot.finish(SoloSyncState::Stopped, Some(busy_message(secs)));
             }
             Ok(Err(SyncError::Riot(e))) if e.is_permanent() => {
-                // Riot lists the game but does not have it.
+                // Riot lists the game but does not have it. A game not stored
+                // yet is asked for again by later syncs.
+                if job.new {
+                    if !note_missed(&db, &player, job).await {
+                        return slot
+                            .finish(SoloSyncState::Stopped, Some(FAILED_MESSAGE.to_string()));
+                    }
+                    slot.update(|s| s.done += 1);
+                    continue;
+                }
                 let Some(db) = db.get() else { break };
                 if let Err(e) = give_up(&db, &player, &job.match_id).await {
                     tracing::warn!(match_id = %job.match_id, error = ?e, "could not mark the game");
@@ -447,13 +507,22 @@ async fn run(
             }
             Ok(Err(e)) => {
                 tracing::warn!(match_id = %job.match_id, error = ?e, "game not synced");
-                in_a_row += 1;
-                missed += 1;
+                failed = true;
             }
             Err(_) => {
                 tracing::warn!(match_id = %job.match_id, "game not synced: timed out");
-                in_a_row += 1;
+                failed = true;
+            }
+        }
+        if failed {
+            in_a_row += 1;
+            if job.score_only {
+                others_missed += 1;
+            } else {
                 missed += 1;
+            }
+            if !note_missed(&db, &player, job).await {
+                break;
             }
         }
         if in_a_row >= MAX_FAILURES {
@@ -467,6 +536,12 @@ async fn run(
     }
     if missed > 0 {
         return slot.finish(SoloSyncState::Stopped, Some(FAILED_MESSAGE.to_string()));
+    }
+    if others_missed > 0 {
+        return slot.finish(
+            SoloSyncState::Stopped,
+            Some(OTHERS_FAILED_MESSAGE.to_string()),
+        );
     }
     let written = match db.get() {
         Some(db) => db::update_last_solo_sync(&db, &player.user_id).await,

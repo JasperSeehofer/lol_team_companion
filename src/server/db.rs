@@ -1234,6 +1234,7 @@ pub async fn update_user_riot(
     db.query(
         "UPDATE type::record('user', $user_key) SET \
          last_solo_sync = IF riot_puuid = $puuid { last_solo_sync } ELSE { NONE }, \
+         solo_sync_missed = IF riot_puuid = $puuid { solo_sync_missed } ELSE { NONE }, \
          riot_puuid = $puuid, riot_summoner_name = $name",
     )
     .bind(("user_key", user_key))
@@ -2775,16 +2776,65 @@ pub async fn store_matches_with_synced_by(
     Ok(())
 }
 
+/// Sort rows by the end of their game, newest first. For every list that is
+/// cut to its newest games: `ORDER BY` on an alias of the linked
+/// `match.game_end` does not order the rows in SurrealDB 3 (M311, found by
+/// `solo_sync::a_sync_stops_at_a_known_game`), so a `LIMIT` in the query
+/// keeps arbitrary games. Sort and cut in Rust.
+fn newest_first<T>(rows: &mut [T], game_end: impl Fn(&T) -> Option<&Datetime>) {
+    rows.sort_by_key(|r| std::cmp::Reverse(game_end(r).map(|d| d.timestamp_millis())));
+}
+
+/// What a team page reads of `rows` (newest first): the newest games up to
+/// `limit` rows, and besides them the newest games that two or more members
+/// share, up to `limit` rows again. Without the second part the members' own
+/// ranked games, synced by themselves since M311, push the games the team
+/// played together off the page. A game is kept with all its rows.
+fn team_games_to_show(rows: Vec<DbTeamMatchRow>, limit: usize) -> Vec<DbTeamMatchRow> {
+    use std::collections::{HashMap, HashSet};
+    let mut keep: HashSet<String> = HashSet::new();
+    {
+        let mut members: HashMap<&str, HashSet<String>> = HashMap::new();
+        let mut size: HashMap<&str, usize> = HashMap::new();
+        let mut order: Vec<&str> = Vec::new();
+        for r in &rows {
+            let id = r.riot_match_id.as_str();
+            if !size.contains_key(id) {
+                order.push(id);
+            }
+            *size.entry(id).or_default() += 1;
+            members.entry(id).or_default().insert(r.user.to_sql());
+        }
+        for shared_only in [false, true] {
+            let mut taken = 0;
+            for id in &order {
+                if taken >= limit {
+                    break;
+                }
+                if shared_only && members[id].len() < 2 {
+                    continue;
+                }
+                taken += size[id];
+                keep.insert(id.to_string());
+            }
+        }
+    }
+    rows.into_iter()
+        .filter(|r| keep.contains(&r.riot_match_id))
+        .collect()
+}
+
 /// Get team stats with player details, joining match + player_match.
 /// Returns all player_match entries for team members, enriched with match date.
 pub async fn get_team_match_stats(db: &Surreal<Db>, team_id: &str) -> DbResult<Vec<TeamMatchRow>> {
     get_team_match_stats_limit(db, team_id, 200).await
 }
 
-/// [`get_team_match_stats`], newest first, at most `limit` rows (the team
+/// [`get_team_match_stats`], newest first, about `limit` rows of the newest
+/// games and as many of games members share (`team_games_to_show`). The team
 /// page needs five distinct games; one game holds at most ten members'
 /// rows, e.g. an in-house game of a roster with substitutes, so it asks
-/// for 50).
+/// for 50.
 pub async fn get_team_match_stats_limit(
     db: &Surreal<Db>,
     team_id: &str,
@@ -2797,11 +2847,12 @@ pub async fn get_team_match_stats_limit(
     // subquery for every row (see the Draft Graph budget in ARCHITECTURE.md).
     let mut result = db
         .query("LET $users = (SELECT VALUE user FROM team_member WHERE team = type::record('team', $team_key)); \
-                SELECT id, match AS match_ref, user, champion, kills, deaths, assists, cs, vision_score, damage, win, match.match_id AS riot_match_id, match.queue_id AS queue_id, match.game_duration AS game_duration, match.game_end AS game_end, user.username AS username FROM player_match WHERE user IN $users ORDER BY game_end DESC LIMIT $limit")
+                SELECT id, match AS match_ref, user, champion, kills, deaths, assists, cs, vision_score, damage, win, match.match_id AS riot_match_id, match.queue_id AS queue_id, match.game_duration AS game_duration, match.game_end AS game_end, user.username AS username FROM player_match WHERE user IN $users")
         .bind(("team_key", team_key))
-        .bind(("limit", limit))
         .await?;
-    let rows: Vec<DbTeamMatchRow> = result.take(1).unwrap_or_default();
+    let mut rows: Vec<DbTeamMatchRow> = result.take(1).unwrap_or_default();
+    newest_first(&mut rows, |r| r.game_end.as_ref());
+    let rows = team_games_to_show(rows, limit.max(0) as usize);
     Ok(rows.into_iter().map(TeamMatchRow::from).collect())
 }
 
@@ -6163,6 +6214,50 @@ pub async fn set_solo_sync_flex(db: &Surreal<Db>, user_id: &str, on: bool) -> Db
     Ok(())
 }
 
+/// Ranked games of the user that Riot did not deliver while newer ones were
+/// stored, the longest untried first. Every sync tries them again.
+pub async fn solo_sync_missed(db: &Surreal<Db>, user_id: &str) -> DbResult<Vec<String>> {
+    #[derive(Debug, Deserialize, SurrealValue)]
+    struct Row {
+        solo_sync_missed: Option<Vec<String>>,
+    }
+    let mut r = db
+        .query("SELECT solo_sync_missed FROM type::record('user', $user_key)")
+        .bind(("user_key", record_key(user_id, "user")))
+        .await?;
+    let row: Option<Row> = r.take(0)?;
+    Ok(row.and_then(|r| r.solo_sync_missed).unwrap_or_default())
+}
+
+/// Note a failed game at the end of the list (moved there when it is in it).
+pub async fn add_solo_sync_missed(db: &Surreal<Db>, user_id: &str, match_id: &str) -> DbResult<()> {
+    db.query(
+        "UPDATE type::record('user', $user_key) SET solo_sync_missed = \
+         array::append(array::complement(solo_sync_missed ?? [], [$match_id]), $match_id)",
+    )
+    .bind(("user_key", record_key(user_id, "user")))
+    .bind(("match_id", match_id.to_string()))
+    .await?
+    .check()?;
+    Ok(())
+}
+
+pub async fn clear_solo_sync_missed(
+    db: &Surreal<Db>,
+    user_id: &str,
+    match_id: &str,
+) -> DbResult<()> {
+    db.query(
+        "UPDATE type::record('user', $user_key) SET solo_sync_missed = \
+         array::complement(solo_sync_missed ?? [], [$match_id])",
+    )
+    .bind(("user_key", record_key(user_id, "user")))
+    .bind(("match_id", match_id.to_string()))
+    .await?
+    .check()?;
+    Ok(())
+}
+
 /// Whether the user's first sync is still ahead: never synced to the end,
 /// or the linked Riot account changed since.
 pub async fn never_solo_synced(db: &Surreal<Db>, user_id: &str) -> DbResult<bool> {
@@ -6270,10 +6365,7 @@ pub async fn get_solo_matches(
     }
 
     let user_key = user_id.strip_prefix("user:").unwrap_or(user_id).to_string();
-    // Sorted and cut in Rust: `ORDER BY` on an alias of the linked
-    // `match.game_end` does not order the rows in SurrealDB 3 (M311, found by
-    // `solo_sync::a_sync_stops_at_a_known_game`), so a `LIMIT` in the query
-    // kept arbitrary games.
+    // Sorted and cut in Rust, see `newest_first`.
     let mut result = db
         .query(
             "SELECT id, match.match_id AS match_id, match.queue_id AS queue_id, \
@@ -6286,7 +6378,7 @@ pub async fn get_solo_matches(
         .bind(("queues", queues.map(<[i32]>::to_vec)))
         .await?;
     let mut rows: Vec<DbSoloMatch> = result.take(0).unwrap_or_default();
-    rows.sort_by_key(|r| std::cmp::Reverse(r.game_end.as_ref().map(|d| d.timestamp_millis())));
+    newest_first(&mut rows, |r| r.game_end.as_ref());
     rows.truncate(limit.max(0) as usize);
 
     Ok(rows
@@ -8103,17 +8195,18 @@ pub async fn team_game_rows(db: &Surreal<Db>, team_id: &str) -> DbResult<Vec<Tea
         user: RecordId,
         champion: String,
         win: bool,
-        #[allow(dead_code)]
         game_end: Option<Datetime>,
     }
     // `match` is aliased: the SurrealValue derive reads field names as
     // written, not serde renames.
     let mut r = db
         .query("LET $users = (SELECT VALUE user FROM team_member WHERE team = type::record('team', $team_key)); \
-                SELECT match AS match_ref, match.match_id AS riot_match_id, user, champion, win, match.game_end AS game_end FROM player_match WHERE user IN $users ORDER BY game_end DESC LIMIT 2000")
+                SELECT match AS match_ref, match.match_id AS riot_match_id, user, champion, win, match.game_end AS game_end FROM player_match WHERE user IN $users")
         .bind(("team_key", record_key(team_id, "team")))
         .await?;
-    let rows: Vec<Row> = r.take(1)?;
+    let mut rows: Vec<Row> = r.take(1)?;
+    newest_first(&mut rows, |r| r.game_end.as_ref());
+    rows.truncate(2000);
     Ok(rows
         .into_iter()
         .filter_map(|row| {
@@ -9345,7 +9438,6 @@ pub async fn player_card(db: &Surreal<Db>, team_id: &str, user_id: &str) -> DbRe
     struct Game {
         champion: String,
         win: bool,
-        #[allow(dead_code)]
         game_end: Option<Datetime>,
     }
     let mut r = db
@@ -9353,7 +9445,7 @@ pub async fn player_card(db: &Surreal<Db>, team_id: &str, user_id: &str) -> DbRe
             "LET $u = type::record('user', $user_key); \
              SELECT user.username AS username, role, roster_type, team.name AS team_name, user.share_card_hidden AS share_hidden FROM team_member WHERE team = type::record('team', $team_key) AND user = $u LIMIT 1; \
              SELECT champion, tier FROM champion_pool WHERE user = $u; \
-             SELECT champion, win, match.game_end AS game_end FROM player_match WHERE user = $u ORDER BY game_end DESC LIMIT 50;",
+             SELECT champion, win, match.game_end AS game_end FROM player_match WHERE user = $u;",
         )
         .bind(("user_key", record_key(user_id, "user")))
         .bind(("team_key", record_key(team_id, "team")))
@@ -9363,7 +9455,9 @@ pub async fn player_card(db: &Surreal<Db>, team_id: &str, user_id: &str) -> DbRe
         return Err(DbError::NotFound);
     };
     let mut pool: Vec<Pool> = r.take(2).unwrap_or_default();
-    let games: Vec<Game> = r.take(3).unwrap_or_default();
+    let mut games: Vec<Game> = r.take(3).unwrap_or_default();
+    newest_first(&mut games, |g| g.game_end.as_ref());
+    games.truncate(50);
 
     pool.sort_by(|a, b| {
         tier_rank(&a.tier)

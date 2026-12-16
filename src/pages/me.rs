@@ -2,7 +2,7 @@
 //! dashboard). Ranked standing, goals, the latest synced games with links to
 //! the match detail, LP history and champion trends with date filters. All
 //! from the user's own synced games. Opening the page syncs them when the
-//! last sync is more than ten minutes old (M311, `components::solo_sync`);
+//! last sync is more than ten minutes old or did not finish (M311, `components::solo_sync`);
 //! the button syncs now. Both go through the shared Riot budget and a
 //! one-minute cooldown, and the page says so.
 
@@ -336,7 +336,7 @@ pub fn MyGamesPage() -> impl IntoView {
                 }
             />
             <p class="-mt-3 mb-6 max-w-prose text-caption text-muted">
-                "Your ranked games are synced when you open this page, at most every ten minutes: every game since the last sync, and your last 100 the first time. Sync my games does it now and adds your latest games from other queues. The server shares one request budget, so a sync can pause when Riot is busy; it goes on at your next visit."
+                "Your ranked games are synced when you open this page, every ten minutes at most, or sooner when the last sync did not finish: every game since then, and your last 100 the first time. Sync my games does it now and adds your latest games from other queues. The server shares one request budget, so a sync can pause when Riot is busy; it goes on at your next visit."
             </p>
             <SoloSyncNotice signal=sync_state on_done=refresh />
             <Suspense fallback=|| view! { <SkeletonGroup label="Loading your games"><Skeleton lines=6 /></SkeletonGroup> }>

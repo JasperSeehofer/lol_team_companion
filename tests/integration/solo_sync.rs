@@ -634,9 +634,13 @@ async fn export_and_deletion_cover_the_new_fields() {
     visit(&d, &c, &p).await;
     finished(&p).await;
 
+    db::add_solo_sync_missed(&d, &p.user_id, "EUW1_77")
+        .await
+        .unwrap();
     let export = account::export_user_data(&d, &p.user_id).await.unwrap();
     let export = &export["data"];
     assert_eq!(export["account"]["solo_sync_flex"], json!(true));
+    assert_eq!(export["account"]["solo_sync_missed"], json!(["EUW1_77"]));
     let game = &export["synced_games"][0];
     let want = serde_json::to_value(expected()).unwrap();
     for (field, value) in want.as_object().unwrap() {
@@ -691,15 +695,32 @@ async fn relinking_resets_the_sync_time() {
     let d = common::test_db().await;
     let p = linked_player(&d, "relink").await;
     db::update_last_solo_sync(&d, &p.user_id).await.unwrap();
+    // Noted games: the one that failed last is last; another account's list
+    // is not touched.
+    let other = linked_player(&d, "relink_other").await;
+    for id in ["EUW1_1", "EUW1_2", "EUW1_3", "EUW1_1"] {
+        db::add_solo_sync_missed(&d, &p.user_id, id).await.unwrap();
+    }
+    db::clear_solo_sync_missed(&d, &p.user_id, "EUW1_2")
+        .await
+        .unwrap();
+    db::clear_solo_sync_missed(&d, &other.user_id, "EUW1_3")
+        .await
+        .unwrap();
+    let missed = db::solo_sync_missed(&d, &p.user_id).await.unwrap();
+    assert_eq!(missed, ["EUW1_3", "EUW1_1"]);
     db::update_user_riot(&d, p.user_id.clone(), ME.into(), "New name#TEST".into())
         .await
         .unwrap();
     assert!(!db::never_solo_synced(&d, &p.user_id).await.unwrap());
+    assert_eq!(db::solo_sync_missed(&d, &p.user_id).await.unwrap().len(), 2);
     db::update_user_riot(&d, p.user_id.clone(), "other".into(), "Other#TEST".into())
         .await
         .unwrap();
     assert!(db::never_solo_synced(&d, &p.user_id).await.unwrap());
     assert!(db::get_should_auto_sync(&d, &p.user_id).await.unwrap());
+    let missed = db::solo_sync_missed(&d, &p.user_id).await.unwrap();
+    assert!(missed.is_empty());
 }
 
 /// Migration 18: a game stored before M311 gets what its cached timeline

@@ -686,7 +686,7 @@ fn ProfileBody(user: PublicUser, on_change: Callback<()>) -> impl IntoView {
                 <Button on_click=Callback::new(move |_| link.run(())) loading=linking>"Link account"</Button>
             </div>
             <Callout tone=CalloutTone::Info>
-                "Linking makes one request to Riot. After that your ranked games are synced when you open My games, Learnings or your start page, at most every ten minutes: two requests per new game, and your last 100 ranked games the first time. My games can also sync on demand."
+                "Linking makes one request to Riot. After that your ranked games are synced when you open My games, Learnings or your start page, every ten minutes at most, or sooner when the last sync did not finish: two requests per new game, and your last 100 ranked games the first time. My games can also sync on demand."
             </Callout>
         </section>
 

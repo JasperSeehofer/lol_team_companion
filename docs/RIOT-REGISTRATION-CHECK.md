@@ -43,7 +43,7 @@ Request sizes: a player sync is 1 id page + 2 per new ranked game (match and tim
 
 | Data | Stored as | Kept |
 |---|---|---|
-| Linked player: Riot ID, PUUID, region | `user` | until the account is deleted (or relinked) |
+| Linked player: Riot ID, PUUID, region, and the ids of own ranked games Riot did not deliver (until they arrive) | `user` | until the account is deleted (or relinked) |
 | Synced games of a linked player: champion, K/D/A, CS, vision, damage, result, game end. For ranked games since M311 also the player's position and side, the patch, the lane opponent's **champion** (never who they were), and numbers derived once from the timeline: deaths before 10 minutes, time of the first death, CS / gold / XP difference to the lane opponent at 10 and 15 minutes, deaths while ahead in gold, deaths in the enemy half. The per-minute frames are read for this and not stored | `match`, `player_match` | per player: until the account is deleted; the `match` row (id, queue, duration) is shared and stays while any player's synced games use it, then is deleted 12 months after the game |
 | Ranked games synced for a player and not opened (M311): the scoreboard and timeline events, with the **names and PUUIDs of the nine other players left out** | `match_detail`, `match_timeline_event` | the same cache and the same 12 months |
 | Opened games: all ten participants' public match data (names, PUUIDs, champions, items, stats) and the timeline events | `match_detail`, `match_timeline_event` | shared cache, **deleted 12 months after it was fetched** (nightly task, `MATCH_CACHE_RETENTION_DAYS=365`) |

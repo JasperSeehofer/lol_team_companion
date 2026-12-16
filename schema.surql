@@ -24,6 +24,8 @@ DEFINE FIELD IF NOT EXISTS riot_region ON user TYPE option<string>;
 DEFINE FIELD IF NOT EXISTS last_solo_sync ON user TYPE option<datetime>;
 -- M311: also sync Ranked Flex (off unless the player turns it on).
 DEFINE FIELD IF NOT EXISTS solo_sync_flex ON user TYPE option<bool>;
+-- M311: ids of the user's ranked games Riot did not deliver; tried again by every sync
+DEFINE FIELD IF NOT EXISTS solo_sync_missed ON user TYPE option<array<string>>;
 -- user.theme (Demacia/Pandemonium) was removed by migration 7 (drop_user_theme):
 -- there is one theme, and nothing reads the field.
 
