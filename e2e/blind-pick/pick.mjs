@@ -20,7 +20,8 @@
 //
 // It writes the round folder, the sealed key beside it (pick-map-<round>.json) and
 // pick-log-<round>.md. No output line and no log line names a letter or sizes a side.
-// Exit 0 = written and blind; 1 = a leak or a failure (no round is left behind);
+// Exit 0 = written and blind; 1 = a leak or a failure (no round is left behind), also when no pair
+// was kept and a screen did not come up on the head side;
 // 2 = refused before any capture; 3 = nothing to pick (no folder, no key, no card).
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -224,7 +225,21 @@ async function signIn(page, base) {
   await page.fill("input[name=password]", SEED_ACCOUNT.password);
   await page.click("main button[type=submit]");
   await page.waitForURL((u) => new URL(u).pathname === "/", { timeout: CFG.readyTimeoutMs });
-  await page.waitForLoadState("load");
+  // Home is loaded twice: by the server's redirect and by the hydrated page. Let the second one end.
+  await page.waitForTimeout(1500);
+  await page.waitForLoadState("networkidle", { timeout: CFG.idleTimeoutMs }).catch(() => {});
+}
+
+/** Open a page; a navigation still under way from the page before may interrupt the first try. */
+async function open(page, url) {
+  for (let i = 0; ; i++) {
+    try {
+      return await page.goto(url, { waitUntil: "load" });
+    } catch (e) {
+      if (i === 2 || !/interrupted by another navigation|ERR_ABORTED/.test(e.message)) throw e;
+      await page.waitForTimeout(2000);
+    }
+  }
 }
 
 async function captureOnce(browser, base, surface, vp, now, allowed, outside) {
@@ -250,7 +265,7 @@ async function captureOnce(browser, base, surface, vp, now, allowed, outside) {
         return { ok: false, why: "sign-in failed" };
       }
     }
-    const res = await page.goto(base + surface.route, { waitUntil: "load" });
+    const res = await open(page, base + surface.route);
     if (!res?.ok()) return { ok: false, why: `the page answered ${res?.status() ?? "nothing"}` };
     try {
       await page.waitForSelector(surface.ready, { state: "visible", timeout: CFG.readyTimeoutMs });
@@ -423,6 +438,8 @@ export async function run({ request, root = REPO, dirs = {}, print = console.log
     say(`browser requests to another machine: ${outside.length ? outside.join(", ") : "none"}`);
     if (outside.length) throw new Error("the browser asked another machine for something");
     if (!kept.length) {
+      // Only a comparison, or a base that has no such screen, may say there is nothing to pick.
+      if (dropped.some((d) => ["could not render new", "could not render either side"].includes(d.why))) throw new Error("no pair was kept, and a screen did not come up on the head side");
       const why = `nothing to pick: ${[...new Set(dropped.map((d) => d.why))].join("; ")}`;
       print(why);
       log(`${why}. No folder, no key and no card were written.`);

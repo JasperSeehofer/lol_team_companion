@@ -298,6 +298,17 @@ await check("driver: a head that could not be built fails the run, a base that c
   assert.equal(got.code, 3);
   assert.match(got.text, /could not render old/);
 });
+await check("driver: a screen the head cannot show is a failure, never a quiet \"nothing to pick\"", async () => {
+  for (const o of [{ oldOk: false, newOk: false }, { oldOk: true, newOk: false }]) {
+    const why = L.classifyPair({ ...o, diffFrac: null, threshold: CFG.diffThreshold }).why;
+    const r = repo({}, CARD);
+    const got = await run(r, async () => ({ ...(await noneKept()), dropped: [...(await noneKept()).dropped, { surface: "Profile", viewport: "phone", why, diff: null, detail: "head: sign-in failed" }] }));
+    assert.equal(got.code, 1, why);
+    const log = read(join(r.dir, "pick-log-r1.md"));
+    assert.match(log, /Result: failed/);
+    assert.match(log, /sign-in failed/);
+  }
+});
 await check("driver: malformed requests are refused", async () => {
   const s = REQ.surfaces[0];
   const bad = {
