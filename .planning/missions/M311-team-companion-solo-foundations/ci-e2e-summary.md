@@ -1,7 +1,7 @@
 # CI e2e summary
 
-- run: 49741202838
-- sha: 33ccc0eaf24bc1ff2d311edf3acfa00778ea9ed9
+- run: 49750565427
+- sha: 380186d370a42d5ac1fb34eb5920a4689ea027a1
 
 ## Playwright
 

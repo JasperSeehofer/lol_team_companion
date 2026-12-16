@@ -1,7 +1,7 @@
 # UX rubric check
 
-- run: 49741202838
-- sha: 33ccc0eaf24bc1ff2d311edf3acfa00778ea9ed9
+- run: 49750565427
+- sha: 380186d370a42d5ac1fb34eb5920a4689ea027a1
 - harness: scripts/ux-rubric/rubric-check.mjs (v24.22.3)
 - limitation: only public pages; signed-in surfaces need a sign-in step the harness does not have
 
