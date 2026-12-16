@@ -771,3 +771,198 @@ async fn the_profile_reads_the_synced_games() {
     assert_eq!(profile.core[0].champion, "Ahri");
     assert!(!profile.core[0].in_pool);
 }
+
+// ---------------------------------------------------------------------------
+// Failed games, and team pages beside many synced games (correction round)
+// ---------------------------------------------------------------------------
+
+async fn visit_to_the_end(d: &Arc<Surreal<Db>>, c: &Arc<RiotClient>, p: &Player) -> SoloSyncStatus {
+    visit(d, c, p).await;
+    finished(p).await
+}
+
+/// The oldest game fails while every later one is stored: the next visit
+/// fetches exactly that one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_oldest_game_is_tried_again() {
+    let d = common::test_db().await;
+    let p = linked_player(&d, "oldestfails").await;
+    let stub = Stub::with(QUEUE_SOLO, 1..=6);
+    stub.lock().unwrap().broken.insert("EUW1_1".into(), 403);
+    let c = client(&serve(&stub).await, plenty());
+    let s = visit_to_the_end(&d, &c, &p).await;
+    assert_eq!((s.state, s.done), (SoloSyncState::Stopped, 5));
+
+    // Still broken, and a newer game arrives: that one is stored, and the
+    // failed one stays noted.
+    stub.lock().unwrap().add(QUEUE_SOLO, 7..=7);
+    let s = visit_to_the_end(&d, &c, &p).await;
+    assert_eq!((s.state, s.done), (SoloSyncState::Stopped, 1));
+
+    stub.lock().unwrap().broken.clear();
+    take_calls(&stub);
+    let s = visit_to_the_end(&d, &c, &p).await;
+    assert_eq!((s.state, s.new_games), (SoloSyncState::Done, 1));
+    assert_eq!(
+        calls(&stub),
+        ["ids 420", "match EUW1_1", "timeline EUW1_1", "league"]
+    );
+    assert_eq!(stats(&d, &p, 1).await, expected());
+    assert_eq!(count(&d, "player_match").await, 7);
+
+    // Fetched, so no longer asked for.
+    take_calls(&stub);
+    eleven_minutes_later(&d, &p).await;
+    visit_to_the_end(&d, &c, &p).await;
+    assert_eq!(take_calls(&stub), kinds(&[("ids", 1)]));
+}
+
+/// A game of the second id page fails; by the next visit the first page is
+/// complete.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_game_of_the_second_page_is_tried_again() {
+    let d = common::test_db().await;
+    let p = linked_player(&d, "secondpage").await;
+    let stub = Stub::with(QUEUE_SOLO, 1..=3);
+    let c = client(&serve(&stub).await, plenty());
+    visit_to_the_end(&d, &c, &p).await;
+
+    stub.lock().unwrap().add(QUEUE_SOLO, 4..=123);
+    stub.lock().unwrap().broken.insert("EUW1_5".into(), 403);
+    eleven_minutes_later(&d, &p).await;
+    let s = visit_to_the_end(&d, &c, &p).await;
+    assert_eq!((s.state, s.done), (SoloSyncState::Stopped, 119));
+
+    stub.lock().unwrap().broken.clear();
+    let s = visit_to_the_end(&d, &c, &p).await;
+    assert_eq!((s.state, s.new_games), (SoloSyncState::Done, 1));
+    assert_eq!(stats(&d, &p, 5).await, expected());
+    assert_eq!(count(&d, "player_match").await, 123);
+}
+
+/// Games Riot never delivers do not keep newer games out: three failures in
+/// a row end one sync, and the next one starts with the other games.
+#[tokio::test(flavor = "multi_thread")]
+async fn games_riot_never_delivers_block_nothing() {
+    let d = common::test_db().await;
+    let p = linked_player(&d, "neverdelivered").await;
+    let stub = Stub::with(QUEUE_SOLO, 1..=8);
+    for n in 1..=3 {
+        let id = format!("EUW1_{n}");
+        stub.lock().unwrap().broken.insert(id, 403);
+    }
+    let c = client(&serve(&stub).await, plenty());
+    let s = visit_to_the_end(&d, &c, &p).await;
+    assert_eq!((s.state, s.done), (SoloSyncState::Stopped, 0));
+    let s = visit_to_the_end(&d, &c, &p).await;
+    assert_eq!((s.state, s.done), (SoloSyncState::Stopped, 5));
+    assert_eq!(count(&d, "player_match").await, 5);
+}
+
+/// A game Riot lists but answers with "not found" is asked for again too.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_game_not_found_at_first_is_tried_again() {
+    let d = common::test_db().await;
+    let p = linked_player(&d, "notfoundyet").await;
+    let stub = Stub::with(QUEUE_SOLO, 1..=3);
+    stub.lock().unwrap().broken.insert("EUW1_1".into(), 404);
+    let c = client(&serve(&stub).await, plenty());
+    visit_to_the_end(&d, &c, &p).await;
+    assert_eq!(count(&d, "player_match").await, 2);
+
+    stub.lock().unwrap().broken.clear();
+    eleven_minutes_later(&d, &p).await;
+    visit_to_the_end(&d, &c, &p).await;
+    assert_eq!(stats(&d, &p, 1).await, expected());
+}
+
+/// Games `ids`, a higher number later, won when the number is above 50.
+async fn store_games(d: &Surreal<Db>, user_id: &str, ids: impl IntoIterator<Item = u64>) {
+    let games = ids
+        .into_iter()
+        .map(|n| riot::MatchData {
+            match_id: format!("EUW1_{n}"),
+            queue_id: QUEUE_SOLO,
+            game_duration: 1450,
+            game_end_epoch_ms: Some(1_700_000_000_000 + n as i64 * 60_000),
+            champion: "Ahri".into(),
+            kills: 5,
+            deaths: 4,
+            assists: 6,
+            cs: 180,
+            vision_score: 20,
+            damage: 20_000,
+            win: n > 50,
+        })
+        .collect();
+    db::store_matches(d, user_id, games).await.unwrap();
+}
+
+/// Three members with 100 own ranked games each (300 rows, more than the
+/// 200 the team pages read), all newer than the games the three played
+/// together: those stay, and the newest rows come first.
+#[tokio::test(flavor = "multi_thread")]
+async fn team_games_stay_beside_the_members_own_games() {
+    let d = common::test_db().await;
+    let mut members = Vec::new();
+    for name in ["trio_a", "trio_b", "trio_c"] {
+        members.push(linked_player(&d, name).await.user_id);
+    }
+    let team = db::create_team(&d, &members[0], "Trio".into(), "EUW".into())
+        .await
+        .unwrap();
+    for m in &members[1..] {
+        db::join_team(&d, m, &team).await.unwrap();
+    }
+    for (i, m) in members.iter().enumerate() {
+        store_games(&d, m, 1..=2).await;
+        let first = 1000 * (i as u64 + 1);
+        store_games(&d, m, first..first + 100).await;
+    }
+
+    let rows = db::get_team_match_stats(&d, &team).await.unwrap();
+    let ids: Vec<&str> = rows.iter().map(|r| r.riot_match_id.as_str()).collect();
+    // The newest 200 rows are the own games of the third and second member.
+    let newest: Vec<String> = (3000..3100)
+        .rev()
+        .chain((2000..2100).rev())
+        .map(|n| format!("EUW1_{n}"))
+        .collect();
+    assert_eq!(ids[..200], newest);
+    for game in ["EUW1_1", "EUW1_2"] {
+        assert_eq!(ids.iter().filter(|id| **id == game).count(), 3, "{game}");
+    }
+    assert_eq!(rows.len(), 206);
+
+    // The games the team can review are the two it played together.
+    let picks = lol_team_companion::server::review_pick::review_candidates(&d, &team, None)
+        .await
+        .unwrap();
+    let picks: Vec<&str> = picks.iter().map(|c| c.riot_match_id.as_str()).collect();
+    assert_eq!(picks, ["EUW1_2", "EUW1_1"]);
+
+    // The short list of the team page starts with the newest games.
+    let short = db::get_team_match_stats_limit(&d, &team, 50).await.unwrap();
+    let short: Vec<&str> = short.iter().map(|r| r.riot_match_id.as_str()).collect();
+    assert_eq!(short[..50], newest[..50]);
+
+    // The Draft Graph reads the same rows, newest first.
+    let graph = db::team_game_rows(&d, &team).await.unwrap();
+    assert_eq!(graph.len(), 306);
+    assert_eq!(graph[0].riot_match_id, "EUW1_3099");
+}
+
+/// The form on a player card is that of the newest five games.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_player_card_shows_the_newest_games() {
+    let d = common::test_db().await;
+    let user = linked_player(&d, "cardform").await.user_id;
+    let team = db::create_team(&d, &user, "Card".into(), "EUW".into())
+        .await
+        .unwrap();
+    // Newest first in the table, so the stored order is the wrong one.
+    store_games(&d, &user, (1..=110).rev()).await;
+    let card = db::player_card(&d, &team, &user).await.unwrap();
+    assert_eq!(card.form, [true; 5]);
+    assert_eq!(card.most_played, [("Ahri".to_string(), 50, 50)]);
+}
